@@ -1,12 +1,13 @@
 'use client';
 
-import { useActionState, useEffect, useRef } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
 
 import {
   addStopAction,
   createTripAction,
   createVehicleAction,
   dispatchTripAction,
+  handoffTripAction,
 } from '@/app/[locale]/admin/deliveries/actions';
 import { OK, type DeliveryActionResult } from '@/lib/delivery/errors';
 
@@ -211,6 +212,7 @@ export function AddStopForm({
   };
 }) {
   const { state, formAction, pending, summaryRef } = useForm(addStopAction);
+  const [facilityId, setFacilityId] = useState('');
 
   return (
     <form action={formAction} className="space-y-3">
@@ -224,7 +226,8 @@ export function AddStopForm({
         <select
           name="facility_id"
           required
-          defaultValue=""
+          value={facilityId}
+          onChange={(e) => setFacilityId(e.target.value)}
           className="w-full rounded-2xl border bg-transparent px-3"
         >
           <option value="" disabled>
@@ -240,11 +243,11 @@ export function AddStopForm({
 
       <label className="pf-field block">
         <span className="pf-field__label">{labels.requisition}</span>
-        <select name="requisition_id" defaultValue="" className="w-full rounded-2xl border bg-transparent px-3">
+        <select key={facilityId} name="requisition_id" defaultValue="" className="w-full rounded-2xl border bg-transparent px-3">
           {/* A stop with no requisition is a real thing -- a scheduled call, or a
               run planned before stock is approved -- so this is optional on purpose. */}
           <option value="">{labels.noRequisition}</option>
-          {requisitions.map((r) => (
+          {requisitions.filter((r) => r.facilityId === facilityId).map((r) => (
             <option key={r.id} value={r.id}>
               {r.label}
             </option>
@@ -311,6 +314,41 @@ export function DispatchForm({
         disabled={pending}
         data-testid={`dispatch-${tripId}`}
         className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+      >
+        {labels.submit}
+      </button>
+    </form>
+  );
+}
+
+/**
+ * The warehouse handoff, after dispatch and before the van starts.
+ *
+ * Without this the driver's start is refused for any run carrying allocated
+ * stock, which is every run that serves a requisition. The button is repeat-safe:
+ * api.handoff_trip moves what is still reserved and finds nothing on a second
+ * call, so a lost response can be retried without moving stock twice.
+ */
+export function HandoffForm({
+  tripId,
+  labels,
+  messages,
+}: {
+  tripId: string;
+  labels: { submit: string; hint: string; done: string };
+  messages: Record<string, string>;
+}) {
+  const { state, formAction, pending, summaryRef } = useForm(handoffTripAction);
+
+  return (
+    <form action={formAction} className="space-y-2" data-testid={`handoff-${tripId}`}>
+      <input type="hidden" name="trip_id" value={tripId} />
+      <Feedback state={state} messages={messages} summaryRef={summaryRef} success={labels.done} />
+      <p className="text-xs text-current/60">{labels.hint}</p>
+      <button
+        type="submit"
+        disabled={pending}
+        className="rounded-lg bg-[var(--color-brand-600)] px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
       >
         {labels.submit}
       </button>

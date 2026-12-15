@@ -45,14 +45,9 @@ export type BatchStatus =
 export type RequisitionStatus =
   | 'DRAFT'
   | 'SUBMITTED'
-  | 'APPROVED'
-  | 'REJECTED'
   | 'ALLOCATED'
-  | 'DISPATCHED'
-  | 'IN_TRANSIT'
-  | 'DELIVERED'
-  | 'CANCELLED'
-  | 'CLOSED';
+  | 'REJECTED'
+  | 'DISCARDED';
 
 export type StopStatus =
   | 'PENDING'

@@ -42,6 +42,8 @@ export function translateDbError(error: { message: string }): DeliveryActionResu
   if (m.includes('that vehicle is already out')) return fail('vehicle_id', 'vehicle_already_out', m);
   if (m.includes('no active vehicle')) return fail('vehicle_id', 'vehicle_unknown');
   if (m.includes('a run needs a date')) return fail('run_date', 'run_date_required');
+  if (m.includes('no trip') && m.includes('in this tenant')) return fail('trip', 'trip_unknown', m);
+  if (m.includes('no stop') && m.includes('in this tenant')) return fail('stop', 'stop_unknown', m);
   if (m.includes('no active facility')) return fail('facility_id', 'facility_unknown');
   if (m.includes('is not an allocated request for that facility'))
     return fail('requisition_id', 'wrong_facility_for_requisition', m);
@@ -58,6 +60,20 @@ export function translateDbError(error: { message: string }): DeliveryActionResu
   // ── on the road ────────────────────────────────────────────────────────────
   if (m.includes('this run is not assigned to you')) return fail('trip', 'not_your_run', m);
   if (m.includes('this stop is not on your run')) return fail('stop', 'not_your_stop', m);
+  if (m.includes('the warehouse has not handed this stock over yet'))
+    return fail('trip', 'stock_not_handed_over', m);
+  if (m.includes('stock is handed over only after dispatch'))
+    return fail('trip', 'handoff_after_dispatch', m);
+  if (m.includes('no reserved stock')) return fail('stop', 'no_reserved_stock', m);
+  if (m.includes('already handed over on another run'))
+    return fail('trip', 'already_handed_over', m);
+  if (m.includes('still in transit')) return fail('trip', 'stock_still_in_transit', m);
+  if (m.includes('only the driver or the warehouse')) return fail('stop', 'return_role', m);
+  if (m.includes('only a failed delivery can be returned'))
+    return fail('stop', 'return_needs_failure', m);
+  if (m.includes('a return needs a reason')) return fail('reason', 'return_reason_required', m);
+  if (m.includes('this stop has no stock to return')) return fail('stop', 'nothing_to_return', m);
+  if (m.includes('no stock left on this stop')) return fail('stop', 'nothing_to_return', m);
   if (m.includes('arrive before signing for it')) return fail('stop', 'arrive_first', m);
   if (m.includes('record who took the delivery')) return fail('recipient_name', 'recipient_required');
   if (m.includes('state what the signature means')) return fail('meaning', 'meaning_required');

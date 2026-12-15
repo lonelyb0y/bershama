@@ -26,6 +26,7 @@
 // ones the database raises, so a rule caught in the browser and the same rule
 // caught by Postgres produce one sentence rather than two that drift apart.
 
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 
 /* ── what register() hands us ─────────────────────────────────────────────── */
@@ -128,8 +129,53 @@ export function Field({
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
 
+  // The error <p> below is deliberately not a live region: it is only mounted
+  // once the error exists, and a live region that is shown rather than changed
+  // is not announced reliably. A failed submit is covered by focus moving to
+  // the first invalid field, which reads aria-describedby; an error the user
+  // meets by leaving a field (or one that arrives after they have) is replayed
+  // here, half a second later so it does not talk over the next field.
+  // Keyed to the error it announces, so a cleared or replaced error drops the
+  // text on render instead of leaving a stale announcement in the region.
+  const [announcement, setAnnouncement] = useState<{ forError: string; text: string } | null>(null);
+  const announcementTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previousError = useRef<string | null | undefined>(undefined);
+
+  const scheduleAnnouncement = useCallback(() => {
+    if (announcementTimer.current) clearTimeout(announcementTimer.current);
+    announcementTimer.current = setTimeout(() => {
+      announcementTimer.current = null;
+      if (document.activeElement?.id === id) return;
+      setAnnouncement({ forError: error ?? '', text: `${label}: ${error}` });
+    }, 500);
+  }, [error, id, label]);
+
+  useEffect(() => {
+    const previous = previousError.current;
+    previousError.current = error ?? null;
+    // An error rendered with the page was not produced by this interaction.
+    if (previous === undefined) return;
+    if (!error) {
+      if (announcementTimer.current) clearTimeout(announcementTimer.current);
+      return;
+    }
+    if (error !== previous) scheduleAnnouncement();
+  }, [error, scheduleAnnouncement]);
+
+  useEffect(
+    () => () => {
+      if (announcementTimer.current) clearTimeout(announcementTimer.current);
+    },
+    [],
+  );
+
   return (
-    <div>
+    <div
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        if (error) scheduleAnnouncement();
+      }}
+    >
       <div className="pf-field" data-own-hint={placeholder ? 'true' : undefined}>
         {children({ id, describedBy, invalid: Boolean(error), placeholder: placeholder ?? ' ' })}
 
@@ -160,10 +206,17 @@ export function Field({
       ) : null}
 
       {error ? (
-        <p id={errorId} role="alert" className="mt-1 text-xs text-[var(--color-stock-critical)]">
+        <p id={errorId} className="mt-1 text-xs text-[var(--color-stock-critical)]">
           {error}
         </p>
       ) : null}
+
+      {/* Always mounted and empty until announced into (see above).
+          shortcut: one polite region per field, not one per page -- upgrade to a
+          shared announcer if simultaneous errors need to be announced in order. */}
+      <span aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement && announcement.forError === error ? announcement.text : ''}
+      </span>
     </div>
   );
 }
@@ -235,7 +288,7 @@ export function TextField({
           required={required}
           placeholder={ph}
           aria-describedby={describedBy}
-          aria-invalid={invalid || undefined}
+          aria-invalid={invalid}
           className={`${inputClass} ${invalid ? invalidClass : ''}`}
           {...rest}
           {...input}
@@ -308,7 +361,7 @@ export function NumberField({
             disabled={disabled}
             placeholder={ph}
             aria-describedby={describedBy}
-            aria-invalid={invalid || undefined}
+            aria-invalid={invalid}
             // No min attribute: this is a text input, and browsers ignore min on
             // one. The floor is enforced by the schema, which reports it with a
             // code the user can read.
@@ -385,7 +438,7 @@ export function SignedNumberField({
           required={required}
           disabled={disabled}
           aria-describedby={describedBy}
-          aria-invalid={invalid || undefined}
+          aria-invalid={invalid}
           className={`${inputClass} ${invalid ? invalidClass : ''}`}
           {...rest}
           {...input}
@@ -449,9 +502,9 @@ export function SelectField<T extends string = string>({
           required={required}
           disabled={disabled}
           aria-describedby={describedBy}
-          aria-invalid={invalid || undefined}
+          aria-invalid={invalid}
           className={`${inputClass} ${invalid ? invalidClass : ''}`}
-          {...rest}
+          {...selectProps}
           {...input}
         >
           {placeholder ? (
@@ -508,7 +561,7 @@ export function TextAreaField({
           maxLength={maxLength}
           placeholder={ph}
           aria-describedby={describedBy}
-          aria-invalid={invalid || undefined}
+          aria-invalid={invalid}
           className={`${inputClass} resize-y ${invalid ? invalidClass : ''}`}
           {...rest}
           {...input}
@@ -557,7 +610,7 @@ export function DateField({
           min={min}
           max={max}
           aria-describedby={describedBy}
-          aria-invalid={invalid || undefined}
+          aria-invalid={invalid}
           className={`${inputClass} ${invalid ? invalidClass : ''}`}
           {...rest}
           {...input}

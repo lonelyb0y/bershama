@@ -50,7 +50,13 @@ export async function TelemetryPanel() {
         </span>
       </div>
 
-      <table className="mt-4 w-full text-[13px]">
+      <div
+        role="region"
+        aria-label={t('title')}
+        tabIndex={0}
+        className="mt-4 overflow-x-auto focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
+      >
+      <table className="w-full text-[13px]">
         <caption className="sr-only">{t('title')}</caption>
         <thead>
           <tr className="border-b border-[var(--border)]">
@@ -89,6 +95,7 @@ export async function TelemetryPanel() {
           ))}
         </tbody>
       </table>
+      </div>
 
       <p className="pf-mono mt-3 border-t border-[var(--border)] pt-3 text-[11px] text-[var(--text-muted)]">
         {t('foot')}

@@ -1,15 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { useLocale } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 
 /**
  * "Continue with Google".
  *
- * The redirect is built by hand rather than passed through supabase-js's
- * `signInWithOAuth`, because the callback has to come back to *this* app's
+ * The callback URL is passed through `signInWithOAuth` so it comes back to this app's
  * `/auth/callback` route with a `next` of where the user was heading, and the
  * locale segment has to survive the round trip.
  */
@@ -24,10 +23,13 @@ export function GoogleSignInButton({
   disabled?: boolean;
 }) {
   const locale = useLocale();
+  const t = useTranslations('auth');
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   async function onClick() {
     setBusy(true);
+    setFailed(false);
     try {
       const supabase = getSupabaseBrowserClient();
       const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next ?? `/${locale}`)}`;
@@ -41,33 +43,30 @@ export function GoogleSignInButton({
         },
       });
 
-      if (error) {
-        setBusy(false);
-        return;
-      }
-
       // With skipBrowserRedirect set, supabase-js returns the provider's URL in
       // `data.url` instead of navigating. Using that URL is what carries the
       // PKCE verifier and PKCE state through to the callback -- building an
       // equivalent URL by hand would lose both and the exchange would fail.
-      if (data?.url) {
+      if (!error && data?.url) {
         window.location.href = data.url;
         return;
       }
 
-      setBusy(false);
     } catch {
-      setBusy(false);
+      // Show a retryable, localized message instead of exposing provider details.
     }
+    setFailed(true);
+    setBusy(false);
   }
 
   return (
+    <>
     <button
       type="button"
       onClick={onClick}
       disabled={disabled || busy}
       aria-busy={busy}
-      className="flex w-full items-center justify-center gap-2 rounded-md border border-[color:var(--border)] px-3 py-2 text-sm font-medium transition-colors hover:bg-[color:var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-60"
+      className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-[color:var(--border-control)] px-3 py-2 text-sm font-medium transition-colors hover:bg-[color:var(--surface-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60"
     >
       <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4">
         <path
@@ -87,7 +86,11 @@ export function GoogleSignInButton({
           d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.05l3.66 2.84C6.71 7.29 9.14 5.38 12 5.38Z"
         />
       </svg>
-      {busy ? '…' : label}
+      {label}{busy && <span aria-hidden="true">…</span>}
     </button>
+    <p role="alert" className={failed ? 'mt-2 text-sm text-[var(--color-stock-critical)]' : undefined}>
+      {failed ? t('googleSignInFailed') : null}
+    </p>
+    </>
   );
 }

@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { homeRouteForRole } from '@/lib/roles';
-import type { Database } from '@/lib/database.types';
+import { defaultLocale, isLocale } from '@/i18n/routing';
 
 /**
  * OAuth callback.
@@ -25,9 +25,18 @@ export async function GET(request: NextRequest) {
   const next = searchParams.get('next') ?? '';
   const error = searchParams.get('error_description') ?? searchParams.get('error');
 
-  // Recover the locale from a `next` of the form "/en/admin", else default.
-  const match = /^\/([a-z]{2})(?:\/|$)/.exec(next);
-  const locale = match ? match[1] : 'en';
+  let destination: URL | undefined;
+  if (next.startsWith('/')) {
+    try {
+      const parsed = new URL(next, origin);
+      if (parsed.origin === origin) destination = parsed;
+    } catch {
+      // A malformed destination must not prevent login.
+    }
+  }
+  const prefix = destination?.pathname.split('/')[1] ?? '';
+  const locale = isLocale(prefix) ? prefix : defaultLocale;
+  const login = new URL(`/${locale}/login`, origin);
 
   if (error) {
     const url = new URL(`/${locale}/login`, origin);
@@ -35,9 +44,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (!code) {
-    return NextResponse.redirect(new URL(`/${locale}/login`, origin));
-  }
+  if (!code) return NextResponse.redirect(login);
 
     // ── this must be a SERVER client ───────────────────────────────────────────
   //
@@ -69,23 +76,20 @@ export async function GET(request: NextRequest) {
   // response's Set-Cookie header, not to the incoming request.)
   const { data: { user }, error: userError } = await supabase.auth.getUser();
   if (userError || !user) {
-    return NextResponse.redirect(new URL(`/${locale}/login`, origin));
+    return NextResponse.redirect(login);
   }
 
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from('profiles')
-    .select('role')
+    .select('role,is_active')
     .eq('id', user.id)
-    .single();
+    .maybeSingle();
+  if (profileError || profile?.is_active === false) return NextResponse.redirect(login);
+  if (!profile) return NextResponse.redirect(new URL(`/${locale}/setup`, origin));
 
-  const role = (profile as Database['public']['Tables']['profiles']['Row'] | null)?.role;
-
-  // Default: the role's home route, with the locale prefix this app requires.
-  const defaultTarget = role ? `/${locale}${homeRouteForRole(role)}` : `/${locale}/login`;
-
-  // Honor a validated `next` deep link; otherwise fall back to the role home.
-  const target =
-    next && next.startsWith('/') && !next.startsWith('//') ? next : defaultTarget;
-
-  return NextResponse.redirect(new URL(target, origin));
+  const section = destination?.pathname.split('/')[2];
+  if (destination && isLocale(prefix) && section && !['login', 'signup', 'setup'].includes(section)) {
+    return NextResponse.redirect(destination);
+  }
+  return NextResponse.redirect(new URL(`/${locale}${homeRouteForRole(profile.role)}`, origin));
 }

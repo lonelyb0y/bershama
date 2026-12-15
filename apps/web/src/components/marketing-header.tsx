@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+import { useLocale } from 'next-intl';
 
 import { Button } from '@/components/ui/button';
 import { MenuToggleIcon } from '@/components/ui/menu-toggle-icon';
@@ -99,13 +100,13 @@ const PLATFORM: LinkItem[] = [
 const FOR_WHOM: LinkItem[] = [
   {
     title: 'For distributors',
-    href: '#roles',
+    href: '#capabilities',
     description: 'Warehouses, lots, expiry and the cold chain',
     icon: IconShieldCheck,
   },
   {
     title: 'For pharmacies',
-    href: '#roles',
+    href: '#capabilities',
     description: 'Order stock and watch it arrive',
     icon: IconUsers,
   },
@@ -124,6 +125,7 @@ const FOR_WHOM: LinkItem[] = [
 ];
 
 export function MarketingHeader() {
+  const locale = useLocale();
   const [open, setOpen] = React.useState(false);
   const [scrolled, setScrolled] = React.useState(false);
 
@@ -152,7 +154,7 @@ export function MarketingHeader() {
       <nav className="mx-auto flex h-16 w-full max-w-[1400px] items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-6">
           <a
-            href="#top"
+            href={`/${locale}`}
             className="rounded-lg p-1 hover:bg-[color:var(--text-muted)]/10"
             aria-label="Bershama"
           >
@@ -166,10 +168,10 @@ export function MarketingHeader() {
         </div>
 
         <div className="hidden items-center gap-2 md:flex">
-          <Button variant="ghost" nativeButton={false} render={<a href="#signin" />}>
+          <Button variant="ghost" nativeButton={false} render={<a href={`/${locale}/login`} />}>
             Sign in
           </Button>
-          <Button nativeButton={false} render={<a href="#create" />}>Create your organisation</Button>
+          <Button nativeButton={false} render={<a href={`/${locale}/signup`} />}>Create your organisation</Button>
         </div>
 
         <Button
@@ -201,10 +203,10 @@ export function MarketingHeader() {
           ))}
         </div>
         <div className="flex flex-col gap-2">
-          <Button variant="outline" nativeButton={false} render={<a href="#signin" />}>
+          <Button variant="outline" nativeButton={false} render={<a href={`/${locale}/login`} />}>
             Sign in
           </Button>
-          <Button nativeButton={false} render={<a href="#create" />}>Create your organisation</Button>
+          <Button nativeButton={false} render={<a href={`/${locale}/signup`} />}>Create your organisation</Button>
         </div>
       </MobileMenu>
     </header>

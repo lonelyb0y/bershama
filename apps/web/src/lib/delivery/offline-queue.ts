@@ -191,6 +191,43 @@ export function newIntentId(kind: DeliveryIntentKind, recordedAt: string): strin
   return `${kind}-${recordedAt}-${randomSuffix()}`;
 }
 
+/**
+ * The queued form of a stop action, built from the form that was submitted.
+ *
+ * Only the fields the matching server action reads are carried, and empty
+ * fields are dropped rather than replayed as '': the actions treat '' as
+ * absent, and a queued signature must replay as unsigned when no signature
+ * was captured, not as an empty one. The field lists mirror driver/actions.ts
+ * (arrive: coordinates; sign: the whole proof; fail: reason), and the replay
+ * in run-controls feeds exactly these keys back as FormData.
+ */
+const INTENT_FIELDS: Record<DeliveryIntentKind, string[]> = {
+  arrive: ['latitude', 'longitude'],
+  sign: [
+    'recipient_name',
+    'meaning',
+    'signature_data',
+    'photo_url',
+    'device_id',
+    'unsigned_reason',
+    'latitude',
+    'longitude',
+  ],
+  fail: ['reason'],
+};
+
+export function intentFromForm(
+  kind: DeliveryIntentKind,
+  formData: FormData,
+): { kind: DeliveryIntentKind; payload: Record<string, string> } {
+  const payload: Record<string, string> = {};
+  for (const field of INTENT_FIELDS[kind]) {
+    const value = formData.get(field);
+    if (typeof value === 'string' && value !== '') payload[field] = value;
+  }
+  return { kind, payload };
+}
+
 /** A stable per-device id, so two signatures from one handset are recognisable. */
 export function deviceId(): string {
   const KEY = 'bershama-device-id';

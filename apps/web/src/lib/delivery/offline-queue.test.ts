@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   flushQueue,
+  intentFromForm,
   type DeliveryIntent,
   type QueueStore,
   type RefusedIntent,
@@ -120,5 +121,48 @@ describe('flushQueue', () => {
   it('reports nothing to do on an empty queue', async () => {
     const result = await flushQueue(memoryStore(), async () => ({ ok: true }));
     expect(result).toEqual({ sent: 0, refused: [], remaining: 0 });
+  });
+});
+
+describe('intentFromForm', () => {
+  it('carries the sign fields the action reads and drops empties', () => {
+    const fd = new FormData();
+    fd.set('stop_id', 'stop-1');
+    fd.set('recipient_name', 'Salma');
+    fd.set('meaning', 'received in good condition');
+    fd.set('signature_data', '');
+    fd.set('device_id', 'dev-1');
+    fd.set('latitude', '30.0444');
+
+    expect(intentFromForm('sign', fd)).toEqual({
+      kind: 'sign',
+      payload: {
+        recipient_name: 'Salma',
+        meaning: 'received in good condition',
+        device_id: 'dev-1',
+        latitude: '30.0444',
+      },
+    });
+  });
+
+  it('carries coordinates only for arrive and the reason only for fail', () => {
+    const arrive = new FormData();
+    arrive.set('stop_id', 'stop-1');
+    arrive.set('latitude', '30.0444');
+    arrive.set('longitude', '31.2357');
+    arrive.set('reason', 'not an arrive field');
+    expect(intentFromForm('arrive', arrive)).toEqual({
+      kind: 'arrive',
+      payload: { latitude: '30.0444', longitude: '31.2357' },
+    });
+
+    const fail = new FormData();
+    fail.set('stop_id', 'stop-1');
+    fail.set('reason', 'pharmacy closed');
+    fail.set('latitude', '30.0444');
+    expect(intentFromForm('fail', fail)).toEqual({
+      kind: 'fail',
+      payload: { reason: 'pharmacy closed' },
+    });
   });
 });

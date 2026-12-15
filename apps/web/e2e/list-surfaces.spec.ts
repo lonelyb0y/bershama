@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import { signIn } from './helpers/session';
+import { ADMIN_EMAIL, DRIVER_EMAIL, E2E_PASSWORD, PHARMACY_EMAIL } from './helpers/accounts';
 
 /**
  * The list surfaces render.
@@ -34,7 +35,7 @@ import { signIn } from './helpers/session';
  * The public surfaces are therefore visited as an anonymous visitor, which is the
  * only state in which they exist.
  */
-const SURFACES = [
+const SURFACES: Array<{ path: string; expect: string; signedIn?: boolean; email?: string; landsOn?: string }> = [
   // The inventory hub. It is the page the other two hang off, and it was rebuilt
   // from four figures and three links into four figures, a table and the lots that
   // need attention first.
@@ -55,6 +56,13 @@ const SURFACES = [
   // a session scope -- all three of which are exactly the things that fail at
   // runtime rather than at build time.
   { path: '/en/settings', expect: 'settings' },
+  // The three surfaces the custody work rewired. A missing message key throws on
+  // render, so visiting them is the check that the decisions, the handoff and the
+  // pharmacy's delivered figures resolve their own translation namespaces.
+  { path: '/en/admin/inventory/requisitions', expect: 'heading' },
+  { path: '/en/admin/deliveries', expect: 'table-first' },
+  { path: '/en/pharmacy', expect: 'table', email: PHARMACY_EMAIL, landsOn: '**/pharmacy' },
+  { path: '/en/driver', expect: 'heading', email: DRIVER_EMAIL, landsOn: '**/driver' },
 ];
 
 test.describe('the list surfaces render', () => {
@@ -76,7 +84,7 @@ test.describe('the list surfaces render', () => {
   for (const surface of SURFACES) {
     test(`${surface.path} does not fall over`, async ({ page }) => {
       if (surface.signedIn !== false) {
-        await signIn(page, process.env.E2E_ADMIN_EMAIL ?? 'admin@demo.local');
+        await signIn(page, surface.email ?? ADMIN_EMAIL, E2E_PASSWORD, surface.landsOn ?? '**/admin');
       }
 
       const response = await page.goto(surface.path, { waitUntil: 'domcontentloaded' });
@@ -158,6 +166,14 @@ test.describe('the list surfaces render', () => {
 
       if (surface.expect === 'table') {
         await expect(page.locator('table')).toHaveCount(1);
+      }
+
+      if (surface.expect === 'table-first') {
+        await expect(page.locator('table').first()).toBeVisible();
+      }
+
+      if (surface.expect === 'heading') {
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       }
     });
   }

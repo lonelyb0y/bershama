@@ -7,7 +7,6 @@ import { CountSheet } from '@/components/stocktake/count-sheet';
 import { submitStocktakeAction } from './actions';
 import type { Locale } from '@/i18n/routing';
 import type { Database } from '@/lib/database.types';
-import type { SheetLine } from '@/lib/api/stocktake-sheet';
 
 type BalanceRow = Database['public']['Tables']['stock_balances']['Row'];
 type BatchRow = Database['public']['Tables']['batches']['Row'];
@@ -78,7 +77,7 @@ export default async function StocktakePage({
 
   const { data: products } = await supabase
     .from('products')
-    .select('id, name_en, name_ar, generic_name_en, generic_name_ar')
+    .select('id, name_en, name_ar')
     .in('id', batchRows.map((b) => b.product_id));
 
   const productRows: ProductRow[] = (products ?? []) as ProductRow[];
@@ -86,14 +85,9 @@ export default async function StocktakePage({
   const productName = new Map(
     productRows.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),
   );
-  const productGeneric = new Map(
-    productRows.map((p) => [p.id, p.generic_name_en ?? p.generic_name_ar ?? '']),
-  );
-
   const sheetRows = balanceRows.map((balance) => {
     const batch = batchRows.find((b) => b.id === balance.batch_id);
     const product = productName.get(batch?.product_id ?? '') ?? '—';
-    const generic = productGeneric.get(batch?.product_id ?? '') ?? '';
     return {
       batchId: batch?.id ?? balance.batch_id,
       productId: batch?.product_id ?? balance.batch_id,
@@ -106,13 +100,9 @@ export default async function StocktakePage({
 
   const totalLines = sheetRows.length;
 
-  async function handleSubmit(locationId: string, lines: SheetLine[]) {
-    return submitStocktakeAction(locationId, lines);
-  }
-
   return (
     <div className="bg-[var(--surface)] text-[var(--text)] flex flex-col overflow-x-hidden select-none">
-      <section className="flex-1 pt-[56px] pb-[160px] px-4 space-y-4 max-w-lg mx-auto w-full">
+      <section id="stocktake" className="flex-1 pt-[56px] pb-[160px] px-4 space-y-4 max-w-lg mx-auto w-full">
         <h1 className="pf-display text-sm font-semibold tracking-tight">{t('title')}</h1>
         {/* ── LOCATION HERO ── */}
         <section className="bg-[var(--surface-raised)] border border-[var(--border)] rounded-xl p-4">
@@ -168,7 +158,7 @@ export default async function StocktakePage({
         <CountSheet
           locationId={selectedLocationId}
           rows={sheetRows}
-          submit={handleSubmit}
+          submit={submitStocktakeAction}
         />
       </section>
 
@@ -181,36 +171,8 @@ export default async function StocktakePage({
           <span className="w-5 h-5 text-[var(--primary-foreground)]" />
           <span className="font-mono text-[11px] text-[var(--primary-foreground)] font-bold">{t('nav.stocktake')}</span>
         </a>
-        <a
-          className="flex flex-col items-center justify-center text-[var(--text-muted)] px-3 py-2 min-h-[48px] min-w-[48px] hover:bg-[var(--surface-2)] hover:text-[var(--text)] active:scale-95 transition-transform"
-          href="#scanner"
-        >
-          <span className="w-5 h-5" />
-          <span className="font-mono text-[11px]">{t('nav.scanner')}</span>
-        </a>
-        <a
-          className="flex flex-col items-center justify-center text-[var(--text-muted)] px-3 py-2 min-h-[48px] min-w-[48px] hover:bg-[var(--surface-2)] hover:text-[var(--text)] active:scale-95 transition-transform relative"
-          href="#discrepancies"
-        >
-          <span className="w-5 h-5" />
-          <span className="font-mono text-[11px]">{t('nav.discrepancies')}</span>
-          <span className="absolute top-2 right-3 w-2 h-2 rounded-full bg-[var(--color-stock-warning)]" />
-        </a>
-        <a
-          className="flex flex-col items-center justify-center text-[var(--text-muted)] px-3 py-2 min-h-[48px] min-w-[48px] hover:bg-[var(--surface-2)] hover:text-[var(--text)] active:scale-95 transition-transform"
-          href="#sync"
-        >
-          <span className="w-5 h-5" />
-          <span className="font-mono text-[11px]">{t('nav.sync')}</span>
-        </a>
       </div>
 
-      {/* ── FLOATING BARCODE SCAN ── */}
-      <aside className="fixed right-4 bottom-20 z-40">
-        <button aria-label={t('scanBarcode')} className="w-14 h-14 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shadow-lg active:scale-90 transition-transform border-2 border-[var(--surface-raised)]">
-          <span className="w-7 h-7" />
-        </button>
-      </aside>
     </div>
   );
 }

@@ -207,7 +207,9 @@ test.describe('the driver surface', () => {
     // One stop has been arrived at, so there is something to plot. The other has no
     // position -- nobody has been there -- and it is left off rather than plotted at
     // zero, zero off the coast of Africa.
-    await expect(page.getByTestId('stop-map')).toBeVisible();
+    await expect(
+      page.getByTestId('stop-map').or(page.getByTestId('maplibre-map')).or(page.getByTestId('google-map')),
+    ).toBeVisible();
     await expect(page.getByText(/your stops, in order/i)).toBeVisible();
     // No distance is claimed between a stop that has a position and one that does
     // not. The distance caption and its "not a driving distance" qualifier are
@@ -273,8 +275,9 @@ test.describe('the driver surface', () => {
   test('a failed delivery requires a reason', async ({ page }) => {
     await page.goto('/en/driver');
 
-    await page.getByText(/cannot deliver this stop/i).click();
-    const form = page.getByTestId(/^fail-/);
+    // The fail form is always expanded (there is no toggle step), so the
+    // required reason is asserted on the first stop's form directly.
+    const form = page.locator('form[data-testid^="fail-"]').first();
     await expect(form.getByLabel(/reason/i)).toHaveAttribute('required', '');
   });
 

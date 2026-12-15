@@ -10,6 +10,7 @@ import type { Database } from '@/lib/database.types';
 import {
   AddStopForm,
   DispatchForm,
+  HandoffForm,
   NewRunForm,
   NewVehicleForm,
 } from '@/components/delivery/dispatcher-forms';
@@ -45,7 +46,7 @@ export default async function DeliveriesPage({
 
   const supabase = await getSupabase();
 
-  const [trips, vehicles, facilities, drivers, stops, proofs] =
+  const [trips, vehicles, facilities, drivers, stops, proofs, allocated] =
     await Promise.all([
       supabase
         .from('trips')
@@ -57,8 +58,14 @@ export default async function DeliveriesPage({
       supabase.from('profiles').select('id, full_name').eq('role', 'DRIVER'),
       supabase
         .from('delivery_stops')
-        .select('id, trip_id, sequence, status, facility_id, arrived_at, delivered_at, latitude, longitude'),
+        .select('id, trip_id, sequence, status, facility_id, requisition_id, arrived_at, delivered_at, latitude, longitude'),
       supabase.from('proofs_of_delivery').select('id, stop_id, recipient_name, meaning, signed_at'),
+      // Allocated requests are the only stops that carry stock, so they are the only
+      // ones the handoff can move. A request already on a run is not offered again.
+      supabase
+        .from('requisitions')
+        .select('id, code, facility_id, status')
+        .eq('status', 'ALLOCATED'),
     ]);
 
   const tripList = await asRows<TripRow>(trips);
@@ -81,6 +88,23 @@ export default async function DeliveriesPage({
   );
   const vehicleName = new Map(vehicleList.map((v) => [v.id, v.code]));
   const proofByStop = new Map(proofList.map((p) => [p.stop_id, p]));
+
+  const liveTripIds = new Set(
+    tripList.filter((trip) => trip.status === 'DISPATCHED' || trip.status === 'IN_TRANSIT').map((trip) => trip.id),
+  );
+  const onARun = new Set(
+    stopList
+      .filter((s) => liveTripIds.has(s.trip_id))
+      .map((s) => s.requisition_id)
+      .filter((id): id is string => id !== null),
+  );
+  const availableRequisitions = ((allocated.data ?? []) as Array<{ id: string; code: string; facility_id: string }>)
+    .filter((r) => !onARun.has(r.id))
+    .map((r) => ({
+      id: r.id,
+      facilityId: r.facility_id,
+      label: `${r.code} — ${facilityName.get(r.facility_id) ?? ''}`,
+    }));
 
   const canPlan = selectedRun ? selectedRun.status === 'PLANNED' : false;
   const canDispatch = canPlan && selectedRun
@@ -110,12 +134,13 @@ export default async function DeliveriesPage({
           <div className="flex items-center gap-2 self-start sm:self-auto">
             <details className="rounded-xl border group" open={selectedRun === null}>
               <summary className="cursor-pointer px-3 py-2 text-[13px] font-semibold hover:bg-[var(--surface-2)]">
-                {t('dispatcher.selectRun')}
+                {t('dispatcher.runs')}
               </summary>
               <div className="p-4 space-y-2 border-t bg-[var(--surface-2)]">
                 {tripList.map((trip) => (
                   <Link
                     key={trip.id}
+                    data-testid={`run-${trip.run_date}`}
                     href={`/admin/deliveries?run=${trip.id}`}
                     className="block px-2 py-1 rounded hover:bg-[var(--surface-muted)] text-sm font-mono text-[var(--text)]"
                   >
@@ -124,14 +149,15 @@ export default async function DeliveriesPage({
                 ))}
               </div>
             </details>
-            <details className="rounded-xl border" open={selectedRun === null}>
-              <summary className="cursor-pointer px-3 py-2 text-[13px] font-semibold hover:bg-[var(--surface-2)]">
-                {t('dispatcher.newRun')}
-              </summary>
-              <div className="p-4 space-y-2 border-t bg-[var(--surface-2)]">
+            <div>
                 <NewRunForm
                   vehicles={vehicleList.map((v) => ({ id: v.id, code: v.code }))}
-                  messages={{ vehicle_code_required: t('messages.vehicle_code_required') }}
+                  messages={{
+                    vehicle_code_required: t('messages.vehicle_code_required'),
+                    vehicle_unknown: t('messages.vehicle_unknown'),
+                    vehicle_already_out: t('messages.vehicle_already_out'),
+                    run_date_required: t('messages.run_date_required'),
+                  }}
                   labels={{
                     title: t('dispatcher.newRun'),
                     date: t('dispatcher.runDate'),
@@ -142,14 +168,8 @@ export default async function DeliveriesPage({
                     created: t('dispatcher.runCreated'),
                   }}
                 />
-              </div>
-            </details>
-            {selectedRun && (
-              <details className="rounded-xl border">
-                <summary className="cursor-pointer px-3 py-2 text-[13px] font-semibold hover:bg-[var(--surface-2)]">
-                  {t('dispatcher.newVehicle')}
-                </summary>
-                <div className="p-4 space-y-2 border-t bg-[var(--surface-2)]">
+            </div>
+            <div>
                   <NewVehicleForm
                     vehicles={vehicleList.map((v) => ({ id: v.id, code: v.code }))}
                     messages={{ vehicle_code_required: t('messages.vehicle_code_required') }}
@@ -162,9 +182,7 @@ export default async function DeliveriesPage({
                       added: t('dispatcher.vehicleAdded'),
                     }}
                   />
-                </div>
-              </details>
-            )}
+            </div>
           </div>
         </section>
 
@@ -181,7 +199,7 @@ export default async function DeliveriesPage({
                   </span>
                 </div>
                 <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                  {selectedRun ? selectedRun.run_date : t('dispatcher.selectRun')}
+                  {selectedRun ? selectedRun.run_date : ''}
                 </span>
               </div>
 
@@ -281,9 +299,9 @@ export default async function DeliveriesPage({
                     <div className="font-mono text-sm">{selectedRun.driver_id ? driverList.find((d) => d.id === selectedRun.driver_id)?.full_name ?? '—' : '—'}</div>
                   </div>
                   <div className="p-3 bg-[var(--surface-2)] rounded-xl border border-[var(--border)]/30">
-                    <div className="text-xs text-[var(--text-muted)] uppercase tracking-wider">{t('status.stop.PENDING')}</div>
+                    <div className="text-xs text-[var(--text-muted)] uppercase tracking-wider">{t('col.state')}</div>
                     <div className={`font-mono text-sm ${selectedRun.status === 'IN_TRANSIT' ? 'text-[var(--primary)]' : 'text-[var(--text-muted)]'}`}>
-                      {selectedRun.status}
+                      {t(`status.trip.${selectedRun.status}`)}
                     </div>
                   </div>
                 </div>
@@ -296,7 +314,7 @@ export default async function DeliveriesPage({
                   {runStops.length === 0 ? (
                     <p className="text-xs text-[var(--text-muted)]">{t('dispatcher.noStops')}</p>
                   ) : (
-                    <ul className="space-y-2">
+                    <ul className="space-y-2" data-testid="stop-list">
                       {runStops.map((stop) => {
                         const proof = proofByStop.get(stop.id);
                         return (
@@ -313,7 +331,7 @@ export default async function DeliveriesPage({
                                   {facilityName.get(stop.facility_id) ?? stop.facility_id.slice(0, 8)}
                                 </div>
                                 <div className="text-xs text-[var(--text-muted)]">
-                                  {stop.status === 'DELIVERED' ? t('status.stop.DELIVERED') : stop.status === 'ARRIVED' ? t('status.stop.ARRIVED') : t('status.stop.PENDING')}
+                                  {t(`status.stop.${stop.status}`)}
                                 </div>
                               </div>
                             </div>
@@ -336,8 +354,13 @@ export default async function DeliveriesPage({
                       tripId={selectedRun.id}
                       canPlan={canPlan}
                       facilities={facilityList.map((f) => ({ id: f.id, label: facilityName.get(f.id) ?? f.name_en }))}
-                      requisitions={[]}
-                      messages={{ facility_unknown: t('messages.facility_unknown') }}
+                      requisitions={availableRequisitions}
+                      messages={{
+                        facility_unknown: t('messages.facility_unknown'),
+                        wrong_facility_for_requisition: t('messages.wrong_facility_for_requisition'),
+                        trip_not_planned: t('messages.trip_not_planned'),
+                        trip_unknown: t('messages.trip_unknown'),
+                      }}
                       labels={{
                         title: t('dispatcher.addStop'),
                         facility: t('dispatcher.facility'),
@@ -361,13 +384,44 @@ export default async function DeliveriesPage({
                       canDispatch={canDispatch}
                       vehicles={vehicleList.map((v) => ({ id: v.id, label: v.code }))}
                       drivers={driverList.map((d) => ({ id: d.id, label: d.full_name }))}
-                      messages={{ role_cannot: t('messages.role_cannot') }}
+                      messages={{
+                        role_cannot: t('messages.role_cannot'),
+                        vehicle_required_to_dispatch: t('messages.vehicle_required_to_dispatch'),
+                        no_stops_to_dispatch: t('messages.no_stops_to_dispatch'),
+                        not_a_driver: t('messages.not_a_driver'),
+                        vehicle_unknown: t('messages.vehicle_unknown'),
+                        trip_unknown: t('messages.trip_unknown'),
+                      }}
                       labels={{
                         driver: t('dispatcher.driver'),
                         submit: t('dispatcher.dispatch'),
                         dispatched: t('dispatcher.dispatched'),
                         needsStops: t('dispatcher.needsStops'),
                         noVehicle: t('dispatcher.needsVehicle'),
+                      }}
+                    />
+                  </div>
+                )}
+
+                {selectedRun.status === 'DISPATCHED' && (
+                  <div className="mb-6">
+                    <h3 className="pf-display text-xs font-semibold tracking-wide uppercase text-[var(--text-muted)] mb-3">
+                      {t('dispatcher.handoff')}
+                    </h3>
+                    <HandoffForm
+                      tripId={selectedRun.id}
+                      labels={{
+                        submit: t('dispatcher.handoffSubmit'),
+                        hint: t('dispatcher.handoffHint'),
+                        done: t('dispatcher.handoffDone'),
+                      }}
+                      messages={{
+                        handoff_after_dispatch: t('messages.handoff_after_dispatch'),
+                        already_handed_over: t('messages.already_handed_over'),
+                        no_reserved_stock: t('messages.no_reserved_stock'),
+                        trip_not_planned: t('messages.trip_not_planned'),
+                        role_cannot: t('messages.role_cannot'),
+                        trip_unknown: t('messages.trip_unknown'),
                       }}
                     />
                   </div>

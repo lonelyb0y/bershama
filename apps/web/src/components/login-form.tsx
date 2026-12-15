@@ -270,12 +270,6 @@ export function LoginForm() {
           />
           {t('rememberDevice')}
         </label>
-        <a
-          href="#forgot"
-          className="text-sm font-medium text-[var(--primary)] underline-offset-4 hover:underline"
-        >
-          {t('forgotPassword')}
-        </a>
       </div>
 
       <button

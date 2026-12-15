@@ -14,6 +14,7 @@ type BalanceRow = Database['public']['Tables']['stock_balances']['Row'];
 type BatchRow = Database['public']['Tables']['batches']['Row'];
 type ProductRow = Database['public']['Tables']['products']['Row'];
 type TripRow = Database['public']['Tables']['trips']['Row'];
+type StopRow = Database['public']['Tables']['delivery_stops']['Row'];
 
 async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
   return (Array.isArray(result?.data) ? result.data : []) as T[];
@@ -37,7 +38,7 @@ export default async function DistributorDashboard({
   const todayIso = today.toISOString().slice(0, 10);
   const horizonIso = new Date(today.getTime() + 90 * 86_400_000).toISOString().slice(0, 10);
 
-  const [products, batches, expiringSoon, balances, trips] =
+  const [products, batches, expiringSoon, balances, trips, stops, auditLog] =
     await Promise.all([
       supabase.from('products').select('id, name_en, name_ar').eq('is_active', true),
       supabase.from('batches').select('id, lot_number, expiry_date, status, product_id, unit_cost_minor').is('deleted_at', null),
@@ -54,6 +55,8 @@ export default async function DistributorDashboard({
         .select('id, run_date, status, vehicle_id, driver_id, notes')
         .order('run_date', { ascending: false })
         .limit(30),
+      supabase.from('delivery_stops').select('trip_id, status'),
+      supabase.from('audit_logs').select('action, entity_type, entity_id, created_at').order('created_at', { ascending: false }).limit(3),
     ]);
 
   const productList = await asRows<ProductRow>(products);
@@ -61,6 +64,16 @@ export default async function DistributorDashboard({
   const expiringList = await asRows<BatchRow>(expiringSoon);
   const balanceList = await asRows<BalanceRow>(balances);
   const tripList = await asRows<TripRow>(trips);
+  const stopList = await asRows<StopRow>(stops);
+  const auditList = await asRows<{ action: string; entity_type: string; entity_id: string; created_at: string }>(auditLog);
+
+  const stopsByTrip = new Map<string, { delivered: number; total: number }>();
+  for (const stop of stopList) {
+    const entry = stopsByTrip.get(stop.trip_id) ?? { delivered: 0, total: 0 };
+    entry.total += 1;
+    if (stop.status === 'DELIVERED') entry.delivered += 1;
+    stopsByTrip.set(stop.trip_id, entry);
+  }
 
   const productName = new Map(
     productList.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),
@@ -83,6 +96,7 @@ export default async function DistributorDashboard({
     driverId: trip.driver_id ?? '—',
     notes: trip.notes,
   }));
+  const todayRuns = runs.filter((r) => r.runDate === todayIso);
 
   const expiringTable = expiringList
     .map((batch) => {
@@ -114,15 +128,6 @@ export default async function DistributorDashboard({
               <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
                 Cairo Central Hub · Night Shift · GS1-128 EDA Real-time Ledger
               </p>
-            </div>
-            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[var(--surface-2)] border border-[var(--border)]">
-                <span className="inline-block w-2 h-2 rounded-full bg-[var(--primary)] animate-pulse" />
-                <span>BROKER SOCKET: ACTIVE</span>
-              </span>
-              <span className="px-2 py-1 rounded bg-[var(--surface-2)] border border-[var(--border)]">
-                SYS SYNC: LIVE
-              </span>
             </div>
           </div>
           <div className="w-full h-[1px] bg-[var(--border)]/30 mt-3" />
@@ -157,21 +162,24 @@ export default async function DistributorDashboard({
             <div className="flex items-center gap-3">
               <h2 className="pf-display text-sm font-bold tracking-tight">Today</h2>
               <span className="text-[11px] px-2 py-0.5 rounded bg-[var(--surface-2)] border border-[var(--border)]/30 text-[var(--text-muted)]">
-                {runs.filter((r) => r.status === 'DISPATCHED').length} Dispatched /
-                {runs.filter((r) => r.status === 'IN_TRANSIT').length} Active
+                {todayRuns.filter((r) => r.status === 'DISPATCHED').length} Dispatched /
+                {todayRuns.filter((r) => r.status === 'IN_TRANSIT').length} Active
               </span>
-            </div>
-            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-              <span className="text-[var(--primary)]" />
-              <span>Depot schedule alignment: 100%</span>
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {runs.slice(0, 3).map((run) => {
+            {todayRuns.slice(0, 3).map((run) => {
               const isActive = run.status === 'IN_TRANSIT';
-              const isPlanned = run.status === 'PLANNED';
-              const tone = isActive ? 'good' : isPlanned ? 'neutral' : 'warn';
+              const tone =
+                run.status === 'IN_TRANSIT' || run.status === 'COMPLETED'
+                  ? 'good'
+                  : run.status === 'CANCELLED'
+                    ? 'bad'
+                    : run.status === 'DISPATCHED'
+                      ? 'info'
+                      : 'neutral';
+              const runStops = stopsByTrip.get(run.id) ?? { delivered: 0, total: 0 };
               return (
                 <div
                   key={run.id}
@@ -189,16 +197,15 @@ export default async function DistributorDashboard({
                       </div>
                     </div>
                     <Badge tone={tone}>
-                      {run.status === 'IN_TRANSIT' ? 'IN TRANSIT' : run.status === 'PLANNED' ? 'PLANNED' : 'DISPATCHED'}
+                      {run.status}
                     </Badge>
                   </div>
                   <div className="flex items-center justify-between text-[11px] pt-2 border-t border-[var(--border)]/20">
                     <span className="text-[var(--text-muted)]">Stops planned</span>
                     <div className="flex items-center gap-1 font-mono text-[var(--text)]">
                       <span className={isActive ? 'text-[var(--primary)]' : 'text-[var(--text-muted)]'}>
-                        0 of 6
+                        {runStops.delivered} of {runStops.total}
                       </span>
-                      <span className="text-[var(--text-muted)] text-[10px] font-normal">(staging)</span>
                     </div>
                   </div>
                 </div>
@@ -214,9 +221,6 @@ export default async function DistributorDashboard({
                 <h3 className="pf-display text-sm font-bold tracking-tight">Expiring Soon</h3>
                 <span className="text-[11px] text-[var(--text-muted)]">Real-time batch ledger</span>
               </div>
-              <span className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                View Complete Ledger →
-              </span>
             </div>
             <div className="w-full overflow-x-auto">
               <table className="w-full text-left border-collapse text-[11px]">
@@ -279,33 +283,20 @@ export default async function DistributorDashboard({
                 <span className="w-4 h-4 text-[var(--primary)]" />
                 <h3 className="pf-display text-sm font-bold tracking-tight">Recent Activity</h3>
               </div>
-              <span className="text-[10px] text-[var(--primary)] font-medium">LIVE STREAM</span>
+              
             </div>
             <div className="flex flex-col gap-2">
-              <div className="p-3 rounded-lg bg-[var(--surface-2)]/60 border border-[var(--border)]/20 flex flex-col space-y-1">
-                <p className="text-[12px] text-[var(--text)] leading-tight">
-                  Manifest <span className="font-mono text-[var(--primary)] font-bold">REQ-0001</span> dispatched to Fleet Van-1
-                </p>
-                <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap shrink-0">Just now</span>
-              </div>
-              <div className="p-3 rounded-lg bg-[var(--surface-2)]/60 border border-[var(--color-stock-critical)]/30 flex flex-col space-y-1">
-                <p className="text-[12px] text-[var(--text)] leading-tight">
-                  Cold-chain telemetry breach alert acknowledged on Van-1{' '}
-                  <span className="text-[var(--color-stock-critical)] font-mono font-bold text-[10px]">(+9.4°C excursion logged)</span>
-                </p>
-                <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap shrink-0">2 min ago</span>
-              </div>
-              <div className="p-3 rounded-lg bg-[var(--surface-2)]/60 border border-[var(--border)]/20 flex flex-col space-y-1">
-                <p className="text-[12px] text-[var(--text)] leading-tight">
-                  Batch <span className="font-mono text-[var(--primary)] font-bold">LOT-2026-B1180</span> released from quarantine
-                </p>
-                <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap shrink-0">45 min ago</span>
-              </div>
-            </div>
-            <div className="pt-2 text-right">
-              <span className="text-[11px] text-[var(--text-muted)]">
-                Export Cryptographic Log →
-              </span>
+              {auditList.map((entry) => (
+                <div key={entry.entity_id + entry.created_at} className="p-3 rounded-lg bg-[var(--surface-2)]/60 border border-[var(--border)]/20 flex flex-col space-y-1">
+                  <p className="text-[12px] text-[var(--text)] leading-tight">
+                    {entry.action} · <span className="font-medium text-[var(--text-muted)]">{entry.entity_type}</span>
+                  </p>
+                  <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap shrink-0">{new Date(entry.created_at).toLocaleString(locale)}</span>
+                </div>
+              ))}
+              {auditList.length === 0 && (
+                <p className="text-[12px] text-[var(--text-muted)] py-3 text-center">No recent activity recorded</p>
+              )}
             </div>
           </section>
         </div>

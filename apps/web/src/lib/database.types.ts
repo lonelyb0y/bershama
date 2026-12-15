@@ -131,6 +131,13 @@ export type Database = {
                            },
       get_product: { Args: { p_product_id: string }; Returns: Json
                            },
+      handoff_trip: { Args: { p_trip_id: string }; Returns: Database["public"]['Tables']["trips"]['Row']
+                          SetofOptions: {
+        from: "*"
+        to: "trips"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
       issue_stock: { Args: { p_batch_id: string,p_location_id: string,p_notes?: string,p_product_id: string,p_qty: number,p_reference_id?: string,p_reference_type?: string }; Returns: number
                            },
       provision_tenant: { Args: { p_country_code?: string,p_full_name: string,p_org_name: string,p_timezone?: string }; Returns: string
@@ -185,6 +192,13 @@ export type Database = {
                           SetofOptions: {
         from: "*"
         to: "alert_events"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
+      return_stop: { Args: { p_reason: string,p_stop_id: string }; Returns: Database["public"]['Tables']["delivery_returns"]['Row']
+                          SetofOptions: {
+        from: "*"
+        to: "delivery_returns"
         isOneToOne: true
         isSetofReturn: false
       } },
@@ -415,6 +429,38 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },delivery_returns: {
+                  Row: {
+                    id: string,qty: number,reason: string,recorded_by: string | null,returned_at: string,stop_id: string,tenant_id: string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    id?: string,qty: number,reason: string,recorded_by?: string | null,returned_at?: string,stop_id: string,tenant_id: string
+                  }
+                  Update: {
+                    id?: string,qty?: number,reason?: string,recorded_by?: string | null,returned_at?: string,stop_id?: string,tenant_id?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "delivery_returns_recorded_by_fkey"
+      columns: ["recorded_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "delivery_returns_stop_id_fkey"
+      columns: ["stop_id"]
+isOneToOne: true
+      referencedRelation: "delivery_stops"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "delivery_returns_tenant_id_fkey"
+      columns: ["tenant_id"]
+isOneToOne: false
+      referencedRelation: "tenants"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },delivery_stops: {
                   Row: {
                     arrived_at: string | null,closed_at: string | null,created_at: string,delivered_at: string | null,eta: string | null,facility_id: string,failure_reason: string | null,id: string,latitude: number | null,longitude: number | null,requisition_id: string | null,sequence: number,status: "PENDING"|"ARRIVED"|"DELIVERED"|"FAILED"|"RETURNED"|"SKIPPED",tenant_id: string,trip_id: string,updated_at: string
@@ -620,6 +666,68 @@ isOneToOne: false
       columns: ["tenant_id"]
 isOneToOne: false
       referencedRelation: "tenants"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },requisition_allocations: {
+                  Row: {
+                    batch_id: string,created_at: string,id: string,location_id: string,product_id: string,qty_allocated: number,qty_dispatched: number,qty_returned: number,qty_settled: number,requisition_id: string,requisition_line_id: string,tenant_id: string,transit_location_id: string | null,trip_id: string | null,updated_at: string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    batch_id: string,created_at?: string,id?: string,location_id: string,product_id: string,qty_allocated: number,qty_dispatched?: number,qty_returned?: number,qty_settled?: number,requisition_id: string,requisition_line_id: string,tenant_id: string,transit_location_id?: string | null,trip_id?: string | null,updated_at?: string
+                  }
+                  Update: {
+                    batch_id?: string,created_at?: string,id?: string,location_id?: string,product_id?: string,qty_allocated?: number,qty_dispatched?: number,qty_returned?: number,qty_settled?: number,requisition_id?: string,requisition_line_id?: string,tenant_id?: string,transit_location_id?: string | null,trip_id?: string | null,updated_at?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "requisition_allocations_batch_id_fkey"
+      columns: ["batch_id"]
+isOneToOne: false
+      referencedRelation: "batches"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "requisition_allocations_location_id_fkey"
+      columns: ["location_id"]
+isOneToOne: false
+      referencedRelation: "storage_locations"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "requisition_allocations_product_id_fkey"
+      columns: ["product_id"]
+isOneToOne: false
+      referencedRelation: "products"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "requisition_allocations_requisition_id_fkey"
+      columns: ["requisition_id"]
+isOneToOne: false
+      referencedRelation: "requisitions"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "requisition_allocations_requisition_line_id_fkey"
+      columns: ["requisition_line_id"]
+isOneToOne: false
+      referencedRelation: "requisition_lines"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "requisition_allocations_tenant_id_fkey"
+      columns: ["tenant_id"]
+isOneToOne: false
+      referencedRelation: "tenants"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "requisition_allocations_transit_location_id_fkey"
+      columns: ["transit_location_id"]
+isOneToOne: false
+      referencedRelation: "storage_locations"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "requisition_allocations_trip_id_fkey"
+      columns: ["trip_id"]
+isOneToOne: false
+      referencedRelation: "trips"
       referencedColumns: ["id"]
     }
                   ]
@@ -1350,8 +1458,6 @@ updated_at: string
       } },
       current_tenant_id: { Args: Record<PropertyKey, never>; Returns: string
                            },
-      dearmor: { Args: { "": string }; Returns: string
-                           },
       dispatch_trip: { Args: { p_driver_id: string,p_trip_id: string }; Returns: {
               created_at: string,
 driver_id: string | null,
@@ -1395,12 +1501,6 @@ updated_at: string
         isOneToOne: true
         isSetofReturn: false
       } },
-      fips_mode: { Args: Record<PropertyKey, never>; Returns: boolean
-                           },
-      gen_random_uuid: { Args: Record<PropertyKey, never>; Returns: string
-                           },
-      gen_salt: { Args: { "": string }; Returns: string
-                           },
       get_batch_stock: { Args: { p_batch_id: string }; Returns: {
               batch_id: string,days_to_expiry: number,expiry_date: string,facility_id: string,location_code: string,location_id: string,lot_number: string,mfg_date: string,product_id: string,product_name_ar: string,product_name_en: string,qty_available: number,qty_on_hand: number,qty_reserved: number,status: "QUARANTINED"|"RELEASED"|"RECALLED"|"EXPIRED"|"DEPLETED",unit_cost_minor: number
             }[]
@@ -1408,8 +1508,6 @@ updated_at: string
       get_product: { Args: { p_product_id: string }; Returns: Json
                            },
       issue_stock: { Args: { p_batch_id: string,p_location_id: string,p_notes?: string,p_product_id: string,p_qty: number,p_reference_id?: string,p_reference_type?: string }; Returns: number
-                           },
-      pgp_armor_headers: { Args: { "": string }; Returns: Record<string, unknown>[]
                            },
       provision_tenant: { Args: { p_country_code?: string,p_full_name: string,p_org_name: string,p_timezone?: string }; Returns: string
                            },

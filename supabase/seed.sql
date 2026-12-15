@@ -47,10 +47,16 @@ on conflict (id) do nothing;
 --
 -- Password hashes are generated here with crypt() so the demo works offline,
 -- without a running Auth server. bcrypt, cost 10.
+--
+-- instance_id and the token columns are not decoration: GoTrue only serves
+-- users in the zero-UUID instance and scans these columns as non-null strings,
+-- so a row inserted without them is invisible to sign-in (or fails its scan).
 
 insert into auth.users (
   id, email, encrypted_password, email_confirmed_at,
-  raw_app_meta_data, raw_user_meta_data, aud, role
+  raw_app_meta_data, raw_user_meta_data, aud, role,
+  instance_id, confirmation_token, recovery_token, email_change,
+  email_change_token_new, created_at, updated_at
 )
 values
   (
@@ -59,7 +65,8 @@ values
     crypt('Bershama#2026', gen_salt('bf', 10)),
     now(),
     '{"provider":"email","providers":["email"]}'::jsonb,
-    '{}'::jsonb, 'authenticated', 'authenticated'
+    '{}'::jsonb, 'authenticated', 'authenticated',
+    '00000000-0000-0000-0000-000000000000', '', '', '', '', now(), now()
   ),
   (
     '11111111-0000-4000-8000-000000000102',
@@ -67,7 +74,8 @@ values
     crypt('Bershama#2026', gen_salt('bf', 10)),
     now(),
     '{"provider":"email","providers":["email"]}'::jsonb,
-    '{}'::jsonb, 'authenticated', 'authenticated'
+    '{}'::jsonb, 'authenticated', 'authenticated',
+    '00000000-0000-0000-0000-000000000000', '', '', '', '', now(), now()
   ),
   (
     '11111111-0000-4000-8000-000000000103',
@@ -75,7 +83,8 @@ values
     crypt('Bershama#2026', gen_salt('bf', 10)),
     now(),
     '{"provider":"email","providers":["email"]}'::jsonb,
-    '{}'::jsonb, 'authenticated', 'authenticated'
+    '{}'::jsonb, 'authenticated', 'authenticated',
+    '00000000-0000-0000-0000-000000000000', '', '', '', '', now(), now()
   )
 on conflict (id) do nothing;
 
@@ -211,7 +220,14 @@ values
   ('11111111-0000-4000-8000-000000000407', '11111111-0000-4000-8000-000000000001',
    'TRAM-50-20', 'Tramal 50mg x20', 'ترامال 50 مجم 20 قرص',
    'Tramadol', 'ترامادول', 'Tramal', 'TABLET', '50mg', 20, 'BOX', 'N02AX02', '6221031492091',
-   true, true, false, 36)
+   true, true, false, 36),
+  -- DEMO-001 is priced by the UPDATE below and is the SKU the catalogue
+  -- duplicate test submits against; without this row that UPDATE matched
+  -- nothing and the "duplicate" was accepted as a fresh product.
+  ('11111111-0000-4000-8000-000000000408', '11111111-0000-4000-8000-000000000001',
+   'DEMO-001', 'Demo Product 500mg x20', 'منتج تجريبي 500 مجم 20 قرص',
+   'Paracetamol', 'باراسيتامول', 'Demo', 'TABLET', '500mg', 20, 'BOX', 'N02BE01', '6221031492098',
+   false, false, false, 36)
 on conflict (id) do nothing;
 
 -- ── stock ───────────────────────────────────────────────────────────────────
@@ -288,6 +304,54 @@ values
    current_date - 1000, current_date - 30, 2000,
    'Global Pharma Egypt', 'PO-2024-0812', 'RELEASED')
 on conflict (id) do nothing;
+
+-- Post the seeded batches into stock through api.receive_stock(), impersonated
+-- as the warehouse manager the way the application does it. The batch rows
+-- above exist on paper only until this runs: without receipts there are no
+-- movements and no balances, the count sheet is empty, and every surface that
+-- reads availability (FEFO allocation included) sees an empty warehouse.
+
+do $$
+declare
+  v_manager uuid;
+begin
+  select p.id into v_manager
+  from public.profiles p join auth.users u on u.id = p.id
+  where u.email = 'admin@demo.local';
+
+  if v_manager is null then
+    raise notice 'demo admin not present -- skipping seeded stock receipts';
+    return;
+  end if;
+
+  perform set_config('request.jwt.claim.sub', v_manager::text, true);
+
+  -- Released lots into their working locations.
+  perform api.receive_stock(
+    '11111111-0000-4000-8000-000000000301', '11111111-0000-4000-8000-000000000401',
+    '11111111-0000-4000-8000-000000000501', 500, 4500, 'PO-2026-0187');
+  perform api.receive_stock(
+    '11111111-0000-4000-8000-000000000301', '11111111-0000-4000-8000-000000000401',
+    '11101111-0000-4000-8000-000000000503', 120, 4200, 'PO-2025-0902');
+  perform api.receive_stock(
+    '11111111-0000-4000-8000-000000000301', '11111111-0000-4000-8000-000000000402',
+    '11111111-0000-4000-8000-000000000502', 300, 12800, 'PO-2026-0203');
+  perform api.receive_stock(
+    '11111111-0000-4000-8000-000000000303', '11111111-0000-4000-8000-000000000404',
+    '11111111-0000-4000-8000-000000000504', 80, 38500, 'PO-2026-0221');
+  perform api.receive_stock(
+    '11111111-0000-4000-8000-000000000302', '11111111-0000-4000-8000-000000000405',
+    '11111111-0000-4000-8000-000000000505', 60, 2000, 'PO-2024-0812');
+
+  -- Quarantined lots into Quarantine, where they sit until released.
+  perform api.receive_stock(
+    '11111111-0000-4000-8000-000000000304', '11111111-0000-4000-8000-000000000407',
+    '11111111-0000-4000-8000-000000000507', 200, 7600, 'PO-2026-0240');
+  perform api.receive_stock(
+    '11111111-0000-4000-8000-000000000304', '11111111-0000-4000-8000-000000000405',
+    '11111111-0000-4000-8000-000000000508', 150, 2100, 'PO-2026-0251');
+end
+$$;
 
 do $$
 declare

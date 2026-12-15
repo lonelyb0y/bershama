@@ -48,6 +48,7 @@
     "recaptchaBlocked": "This sign-in looks automated, so it has been refused. If that is wrong, tell an administrator.",
     "recaptchaChallenge": "Unusual activity on this network. Please try again, or tell an administrator if it keeps happening.",
     "continueWithGoogle": "Continue with Google",
+    "googleSignInFailed": "Could not start Google sign-in. Please try again.",
     "noAccount": "Don't have an account?",
     "createOrganisation": "Create an organisation",
     "accountAccess": "Account access",
@@ -168,7 +169,14 @@
       "reject": "Reject with a reason",
       "rejectReason": "Reason (required)",
       "cancel": "Cancel",
-      "noLines": "No lines yet. Add the products this facility needs."
+      "noLines": "No lines yet. Add the products this facility needs.",
+      "errorEmpty": "Add at least one line before submitting.",
+      "errorNotSubmitted": "That request is no longer waiting for a decision. Reload the page.",
+      "errorNotYourDraft": "Only the person who raised this draft can submit it.",
+      "errorSelfApprove": "You cannot approve your own request. Ask another manager.",
+      "errorForbidden": "Your role cannot decide this request.",
+      "errorReasonRequired": "Give a reason for the rejection.",
+      "errorUnknown": "The decision was refused. Reload the page and try again."
     },
     "editor": {
       "add": "Add to the request",
@@ -269,8 +277,10 @@
         "stopNumber": "Stop {n}"
       },
       "status": {
-        "done": "Done",
-        "pending": "Pending"
+        "done": "Delivered",
+        "pending": "Pending",
+        "arrived": "Arrived",
+        "failed": "Not delivered"
       },
     "switchToArabic": "Switch to Arabic Interface"
     },
@@ -624,7 +634,10 @@
         "FAILED": "Not delivered",
         "RETURNED": "Returned",
         "SKIPPED": "Skipped"
-      }
+      },
+      "waiting": "Waiting for a decision",
+      "allocated": "Allocated",
+      "staged": "Staged for pack"
     },
     "dispatcher": {
       "title": "Deliveries",
@@ -656,6 +669,10 @@
       "stopAdded": "Stop added",
       "notPlanned": "Stops can only be added while a run is planned",
       "stopsLocked": "This run has left the depot, so its stop list is fixed",
+      "handoff": "Hand stock to the driver",
+      "handoffSubmit": "Confirm the handoff",
+      "handoffHint": "Record this when the boxes actually change hands, before the van moves. The driver cannot start a run carrying stock until it is recorded.",
+      "handoffDone": "Handoff recorded. The driver can start the run.",
       "driver": "Driver",
       "dispatch": "Send out",
       "dispatched": "Run dispatched",
@@ -696,6 +713,12 @@
       "refusedCount": "{n} refused",
       "allStopsDone": "Every stop is accounted for",
       "runDone": "Run closed",
+      "returnStock": "Return stock",
+      "returnHint": "Hand the undelivered stock back to the warehouse, then record it here.",
+      "returnReason": "What came back, and why",
+      "returnSubmit": "Record the return",
+      "returnDone": "Stock return recorded",
+      "returned": "Returned",
       "meanings": {
         "received in good condition": "Received in good condition",
         "received, damaged packaging": "Received, packaging damaged",
@@ -719,6 +742,8 @@
       "facility_unknown": "That facility is not active",
       "wrong_facility_for_requisition": "That request belongs to a different facility",
       "trip_not_planned": "This run has already left the depot, so stops cannot be added",
+      "trip_unknown": "That run does not exist in this tenant",
+      "stop_unknown": "That stop does not exist in this tenant",
       "not_a_driver": "That person cannot be dispatched as a driver",
       "vehicle_required_to_dispatch": "Assign a vehicle before dispatching",
       "no_stops_to_dispatch": "Add at least one stop before dispatching",
@@ -734,6 +759,15 @@
       "stops_outstanding": "{n} stop(s) on this run still need delivering or failing",
       "trip_already_moved_on": "This run has already moved on",
       "trip_not_in_transit": "Only a run on the road can be closed",
+      "stock_not_handed_over": "The warehouse has not handed this stock over yet",
+      "handoff_after_dispatch": "Stock is handed over after dispatch and before the run starts",
+      "no_reserved_stock": "That stop's request has no reserved stock to hand over",
+      "already_handed_over": "That request was already handed over on another run",
+      "stock_still_in_transit": "Stock from this run is still in transit. Record its return first",
+      "return_role": "Only the driver or the warehouse can record a return",
+      "return_needs_failure": "Only a failed delivery can be returned",
+      "return_reason_required": "Give a reason for the return",
+      "nothing_to_return": "There is no stock left on this stop to return",
       "unexpected": "Something went wrong. Reload and try again."
     },
     "nav": {
@@ -791,11 +825,6 @@
       "newRun": "New run",
       "inspect": "Inspect",
       "signature": "Signature →"
-    },
-    "status": {
-      "waiting": "Waiting for a decision",
-      "allocated": "Allocated",
-      "staged": "Staged for pack"
     },
     "runs": "Runs"
   },
@@ -957,6 +986,7 @@
       "totalUnits": "total units across locations"
     },
     "range": "Range:",
+    "date": "Date",
     "switchToArabic": "Switch to Arabic",
     "days": "{days, plural, one {# day} other {# days}}"
   },
@@ -1110,17 +1140,27 @@
     "column": {
       "code": "Code",
       "raisedBy": "Raised by",
+      "facility": "Pharmacy",
       "status": "Status",
       "requested": "Raised",
       "justification": "Reason"
     },
+    "col": {
+      "code": "Code",
+      "status": "Status",
+      "requested": "Raised",
+      "decided": "Decided"
+    },
     "filter": {
-      "all": "All"
+      "all": "All",
+      "needsAction": "Needs action",
+      "canWait": "Can wait"
     },
     "status": {
       "DRAFT": "Draft",
       "SUBMITTED": "Waiting for a decision",
       "ALLOCATED": "Allocated",
+      "DELIVERED": "Delivered",
       "REJECTED": "Refused",
       "DISCARDED": "Discarded"
     },
@@ -1133,11 +1173,12 @@
       "onOrder": "ON ORDER",
       "inPacking": "{count, plural, one {# requisition in packing} other {# requisitions in packing}}",
       "inTransit": "IN TRANSIT",
-      "vanRoute": "Van-1 & Van-4 on route",
+      "vanRoute": "Stock allocated to runs",
       "arrived": "ARRIVED THIS WEEK",
-      "verified": "42 consignment lines verified",
+      "verified": "Proofs signed at delivery",
       "expiringSoon": "EXPIRING SOON",
-      "noCritical": "No critical short-dated batches"
+      "noCritical": "No critical short-dated batches",
+      "expiringCount": "batches expiring within 30 days"
     },
     "myOrders": {
       "title": "My Orders",

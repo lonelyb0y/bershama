@@ -199,41 +199,6 @@ const id = optional(form.get('id'));
   return ok(id ? undefined : 'created');
 }
 
-/**
- * Products are deactivated, not deleted.
- *
- * A product can be years deep in stock, batches, movements and audit history, and
- * a hard delete would either cascade through all of that or fail on the
- * foreign keys -- and either way it destroys the evidence that the stock existed.
- * is_active keeps the row and its history while taking it out of ordering.
- */
-export async function setProductActive(form: FormData): Promise<void> {
-  const locale = (await getLocale()) as Locale;
-  const supabase = await getSupabaseApi();
-
-  // Read from the form rather than taking bound arguments. A closure or a
-  // `.bind()` in a Server Component's <form action> is a function passed to a
-  // Client Component, which React refuses -- "Functions cannot be passed
-  // directly to Client Components unless you explicitly expose it by marking it
-  // with use server". Hidden inputs carry the same two values with none of that.
-  const id = optional(form.get('id'));
-  const active = form.get('active') === 'true';
-
-  if (!id) {
-    throw new Error('setProductActive called without an id');
-  }
-
-  const { error } = await supabase.rpc('set_product_active', { p_id: id, p_active: active });
-  if (error) {
-    // A failed deactivation that renders as a successful one is worse than an
-    // error: the row simply does not change on the next render, and the person
-    // who clicked believes the product is inactive.
-    throw new Error(`setProductActive failed: ${error.code} ${error.message}`);
-  }
-
-  revalidatePath(`/${locale}/admin/inventory/products`);
-}
-
 /* ── storage locations ─────────────────────────────────────────────────────── */
 
 export async function saveLocation(
