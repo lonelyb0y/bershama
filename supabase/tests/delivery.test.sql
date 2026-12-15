@@ -19,7 +19,7 @@
 
 begin;
 
-select plan(50);
+select plan(51);
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 --
@@ -111,7 +111,12 @@ insert into public.requisition_lines (tenant_id, requisition_id, product_id, qty
 values ('55555555-0000-4000-8000-000000000001', '55555555-0000-4000-8000-000000000071', '55555555-0000-4000-8000-000000000041', 20);
 
 select api.submit_requisition('55555555-0000-4000-8000-000000000071');
+
+-- Approval belongs to the warehouse, not to the driver or dispatcher whose run
+-- it serves, and never to the person who raised the request.
+set local request.jwt.claim.sub = '55555555-0000-4000-8000-000000000013';
 select api.allocate_requisition('55555555-0000-4000-8000-000000000071');
+set local request.jwt.claim.sub = '55555555-0000-4000-8000-000000000011';
 
 select is(
   (select status::text from public.requisitions where id = '55555555-0000-4000-8000-000000000071'),
@@ -177,6 +182,16 @@ select is(
   '55555555-0000-4000-8000-000000000012',
   'the driver is recorded'
 );
+
+-- The stock leaves the warehouse before the van does. This is the physical
+-- handoff, recorded as its own event by the warehouse rather than assumed from
+-- dispatch or from the driver pressing start.
+set local request.jwt.claim.sub = '55555555-0000-4000-8000-000000000013';
+select lives_ok(
+  $$ select api.handoff_trip((select id from public.trips where notes = 'morning run')) $$,
+  'the warehouse hands the allocated stock to the driver'
+);
+set local request.jwt.claim.sub = '55555555-0000-4000-8000-000000000011';
 
 -- A warehouse manager is not a driver. Dispatching a run to one would put a
 -- signature in the hands of somebody not authorised to take it.

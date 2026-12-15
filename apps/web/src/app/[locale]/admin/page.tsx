@@ -5,16 +5,16 @@ import { getSupabase } from '@/lib/supabase/server';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { formatMoney, formatQuantity, daysToExpiry } from '@/lib/format';
-import { asRows } from '@/lib/mappers';
 import { Link } from '@/i18n/routing';
+import { AlertScanButton } from './alerts/alert-scan';
 import type { Locale } from '@/i18n/routing';
 import type { Database } from '@/lib/database.types';
 
 type BalanceRow = Database['public']['Tables']['stock_balances']['Row'];
 type BatchRow = Database['public']['Tables']['batches']['Row'];
 type ProductRow = Database['public']['Tables']['products']['Row'];
-type LocationRow = Database['public']['Tables']['storage_locations']['Row'];
 type RequisitionRow = Database['public']['Tables']['requisitions']['Row'];
+type FacilityRow = Database['public']['Tables']['facilities']['Row'];
 
 async function asRowsSafe<T>(result: { data: unknown } | null): Promise<T[]> {
   return (Array.isArray(result?.data) ? result.data : []) as T[];
@@ -22,11 +22,15 @@ async function asRowsSafe<T>(result: { data: unknown } | null): Promise<T[]> {
 
 export default async function AdminDashboard({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: Locale }>;
+  searchParams: Promise<{ window?: string }>;
 }) {
   const { locale } = await params;
   setRequestLocale(locale);
+  const { window: windowParam } = await searchParams;
+  const days = windowParam === '180' ? 180 : 90;
 
   const t = await getTranslations('dashboard');
   const session = await getSession();
@@ -37,12 +41,12 @@ export default async function AdminDashboard({
   const supabase = await getSupabase();
   const today = new Date();
   const todayIso = today.toISOString().slice(0, 10);
-  const horizonIso = new Date(today.getTime() + 90 * 86_400_000).toISOString().slice(0, 10);
+  const horizonIso = new Date(today.getTime() + days * 86_400_000).toISOString().slice(0, 10);
 
-  // Six reads, in parallel.
-  const [products, batches, balances, expiringBatches, requisitions, auditLog] =
+  // Seven reads, in parallel.
+  const [products, batches, balances, expiringBatches, requisitions, auditLog, facilities] =
     await Promise.all([
-      supabase.from('products').select('id, name_en, name_ar, is_active').eq('is_active', true),
+      supabase.from('products').select('id, name_en, name_ar, generic_name_en, generic_name_ar, is_active').eq('is_active', true),
       supabase
         .from('batches')
         .select('id, lot_number, expiry_date, status, product_id, unit_cost_minor')
@@ -55,8 +59,9 @@ export default async function AdminDashboard({
         .in('status', ['RELEASED', 'QUARANTINED'])
         .gte('expiry_date', todayIso)
         .lte('expiry_date', horizonIso),
-      supabase.from('requisitions').select('id, requisition_number, status, created_at, facility_id').order('created_at', { ascending: false }).limit(10),
+      supabase.from('requisitions').select('id, code, status, requested_at, facility_id').order('requested_at', { ascending: false }).limit(10),
       supabase.from('audit_logs').select('action, entity_type, entity_id, created_at, user_id').order('created_at', { ascending: false }).limit(8),
+      supabase.from('facilities').select('id, name_en, name_ar, is_active').eq('is_active', true),
     ]);
 
   const productList = await asRowsSafe<ProductRow>(products);
@@ -66,8 +71,15 @@ export default async function AdminDashboard({
   const requisitionList = await asRowsSafe<RequisitionRow>(requisitions);
   const auditList = await asRowsSafe<{ action: string; entity_type: string; entity_id: string; created_at: string; user_id: string }>(auditLog);
 
+  const facilityList = await asRowsSafe<FacilityRow>(facilities);
+  const facilityName = new Map(
+    facilityList.map((f) => [f.id, locale === 'ar' ? f.name_ar : f.name_en]),
+  );
   const productName = new Map(
     productList.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),
+  );
+  const productGeneric = new Map(
+    productList.map((p) => [p.id, locale === 'ar' ? p.generic_name_ar : p.generic_name_en]),
   );
 
   // ── figures ──────────────────────────────────────────────────────────────
@@ -90,7 +102,7 @@ export default async function AdminDashboard({
       return {
         lot: batch.lot_number,
         product,
-        genericName: '', // not available from batch read alone
+        genericName: productGeneric.get(batch.product_id) ?? '',
         location: '-',
         qty,
         expiry: batch.expiry_date,
@@ -102,7 +114,7 @@ export default async function AdminDashboard({
     .slice(0, 8);
 
   // ── waiting on you: pending requisitions ─────────────────────────────────
-  const pendingReqs = requisitionList.filter((r) => r.status === 'PENDING' || r.status === 'DRAFT').slice(0, 3);
+  const pendingReqs = requisitionList.filter((r) => r.status === 'SUBMITTED').slice(0, 3);
 
   return (
     <div className="bg-[var(--surface)] text-[var(--text)]">
@@ -122,9 +134,7 @@ export default async function AdminDashboard({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button className="h-9 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-[13px] font-medium hover:bg-[color:var(--primary)]/90 active:translate-y-[1px] transition-all flex items-center gap-2">
-              <span className="w-4 h-4" /> {t('runExpiryScan')}
-            </button>
+            <AlertScanButton locale={locale} />
           </div>
         </div>
 
@@ -187,12 +197,9 @@ export default async function AdminDashboard({
               </div>
               <div className="flex items-center gap-2">
                 <div className="flex items-center bg-[var(--surface-2)] p-0.5 rounded-lg border border-[var(--border)]/30">
-                  <button className="px-3 py-1 rounded-md bg-[var(--surface)] text-[var(--text)] text-[13px] font-mono font-medium">{t('window90')}</button>
-                  <button className="px-3 py-1 text-[var(--text-muted)] hover:text-[var(--text)] text-[13px] font-mono transition-colors">{t('window180')}</button>
+                  <Link href="/admin?window=90" className={days === 90 ? 'px-3 py-1 rounded-md bg-[var(--surface)] text-[var(--text)] text-[13px] font-mono font-medium' : 'px-3 py-1 text-[var(--text-muted)] hover:text-[var(--text)] text-[13px] font-mono transition-colors'}>{t('window90')}</Link>
+                  <Link href="/admin?window=180" className={days === 180 ? 'px-3 py-1 rounded-md bg-[var(--surface)] text-[var(--text)] text-[13px] font-mono font-medium' : 'px-3 py-1 text-[var(--text-muted)] hover:text-[var(--text)] text-[13px] font-mono transition-colors'}>{t('window180')}</Link>
                 </div>
-                <button className="px-3 py-1 rounded-xl text-[13px] font-mono border border-[var(--border)]/40 text-[var(--text)] hover:bg-[var(--surface-2)] active:translate-y-[1px] transition-colors">
-                  {t('runScan')}
-                </button>
               </div>
             </div>
 
@@ -239,7 +246,7 @@ export default async function AdminDashboard({
                               className="w-1 h-1 rounded-full"
                               style={{ backgroundColor: tone === 'critical' ? 'var(--color-stock-critical)' : tone === 'warning' ? 'var(--color-stock-warning)' : 'var(--text-muted)' }}
                             />
-                            {tone === 'critical' ? t('status.expired') : tone === 'warning' ? `${row.days} ${t('days')}` : `${row.days} ${t('days')}`}
+                            {tone === 'critical' ? t('status.expired') : t('days', { days: row.days })}
                           </span>
                         </div>
                       </div>
@@ -285,7 +292,7 @@ export default async function AdminDashboard({
                     {pendingReqs.length > 0 ? (
                       <>
                         <span className="font-mono text-[1rem] font-bold text-[var(--text)] block leading-tight">{pendingReqs[0].code ?? '—'}</span>
-                        <span className="text-[13px] text-[var(--text-muted)] block mt-0.5">{t('waiting.facility', { name: 'CI Warehouse' })}</span>
+                        <span className="text-[13px] text-[var(--text-muted)] block mt-0.5">{t('waiting.facility', { name: facilityName.get(pendingReqs[0].facility_id) ?? '—' })}</span>
                       </>
                     ) : (
                       <>
@@ -294,7 +301,7 @@ export default async function AdminDashboard({
                       </>
                     )}
                   </div>
-                  <span className="font-mono text-[13px] text-[var(--text-muted)]">{t('waiting.justNow')}</span>
+                  <span className="font-mono text-[13px] text-[var(--text-muted)]">{pendingReqs[0] ? new Date(pendingReqs[0].requested_at).toLocaleDateString(locale) : '—'}</span>
                 </div>
                 <div className="mt-3 inline-flex items-center gap-2 px-2 py-1 rounded bg-[var(--surface-2)] border border-[var(--border)]/40 text-[13px] font-mono text-[var(--text-muted)]">
                   <span className="w-3 h-3 text-[var(--text-muted)]" />

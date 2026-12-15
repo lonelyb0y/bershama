@@ -11,10 +11,6 @@ import type { Database } from '@/lib/database.types';
 type RequisitionRow = Database['public']['Tables']['requisitions']['Row'];
 type FacilityRow = Database['public']['Tables']['facilities']['Row'];
 
-async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
-
 export default async function PharmacyDashboard({
   params,
 }: {
@@ -31,21 +27,46 @@ export default async function PharmacyDashboard({
 
   const supabase = await getSupabase();
 
-  const [reqs, facilities] = await Promise.all([
+  const today = new Date();
+  const todayIso = today.toISOString().slice(0, 10);
+  const horizonIso = new Date(today.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
+
+  const [reqs, facilities, deliveredStops, expiringBatches] = await Promise.all([
     supabase
       .from('requisitions')
       .select('id, code, status, justification, requested_at, decided_at, facility_id')
       .order('requested_at', { ascending: false })
       .limit(50),
     supabase.from('facilities').select('id, name_en, name_ar, code').eq('is_active', true),
+    // A requisition keeps ALLOCATED after it is delivered: the stop carries the
+    // delivery fact. Counting the requisition status would always report zero.
+    supabase
+      .from('delivery_stops')
+      .select('requisition_id')
+      .eq('status', 'DELIVERED')
+      .not('requisition_id', 'is', null),
+    supabase
+      .from('batches')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'RELEASED')
+      .is('deleted_at', null)
+      .gte('expiry_date', todayIso)
+      .lte('expiry_date', horizonIso),
   ]);
 
   const rows: RequisitionRow[] = (reqs.data ?? []) as RequisitionRow[];
   const facilityList: FacilityRow[] = (facilities.data ?? []) as FacilityRow[];
 
+  const deliveredIds = new Set(
+    ((deliveredStops.data ?? []) as Array<{ requisition_id: string | null }>)
+      .map((s) => s.requisition_id)
+      .filter((id): id is string => id !== null),
+  );
+
   const waiting = rows.filter((r) => r.status === 'SUBMITTED' || r.status === 'DRAFT').length;
-  const allocated = rows.filter((r) => r.status === 'ALLOCATED').length;
-  const delivered = rows.filter((r) => r.status === 'DELIVERED').length;
+  const allocated = rows.filter((r) => r.status === 'ALLOCATED' && !deliveredIds.has(r.id)).length;
+  const delivered = rows.filter((r) => deliveredIds.has(r.id)).length;
+  const expiring = expiringBatches.count ?? 0;
 
   // The pharmacy's own facility: the first active facility in the tenant.
   const ownFacility = facilityList[0];
@@ -131,11 +152,11 @@ export default async function PharmacyDashboard({
               <span className="w-4 h-4 text-[var(--color-stock-ok)]" />
             </div>
             <div className="my-0.5">
-              <div className="font-mono text-[1.25rem] lg:text-[1.75rem] font-bold text-[var(--color-stock-ok)] tracking-tick">0</div>
+              <div className="font-mono text-[1.25rem] lg:text-[1.75rem] font-bold text-[var(--color-stock-ok)] tracking-tick">{expiring}</div>
             </div>
             <div className="font-mono text-[11px] text-[var(--color-stock-ok)] pt-1 border-t border-[var(--border)]/20 flex items-center gap-1">
               <span className="inline-block w-2 h-2 rounded-full bg-[var(--color-stock-ok)]" />
-              {t('panel.noCritical')}
+              {expiring === 0 ? t('panel.noCritical') : t('panel.expiringCount')}
             </div>
           </div>
         </section>
@@ -162,20 +183,23 @@ export default async function PharmacyDashboard({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]/30 text-sm text-[13px]">
-                  {rows.map((row) => (
+                  {rows.map((row) => {
+                    const displayStatus = deliveredIds.has(row.id) ? 'DELIVERED' : row.status;
+
+                    return (
                     <tr key={row.id} className="hover:bg-[var(--surface-2)]/60 transition-colors">
                       <td className="px-3 py-2 font-mono text-[11px] font-bold text-[var(--primary)]">{row.code}</td>
                       <td className="px-3 py-2 font-mono text-[11px]">
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono ${
-                            row.status === 'ALLOCATED'
+                            displayStatus === 'ALLOCATED' || displayStatus === 'DELIVERED'
                               ? 'text-[var(--color-stock-ok)] border border-[var(--color-stock-ok)]/30 bg-[var(--color-stock-ok)]/10'
-                              : row.status === 'SUBMITTED'
+                              : displayStatus === 'SUBMITTED'
                               ? 'text-[var(--color-stock-warning)] border border-[var(--color-stock-warning)]/30 bg-[var(--color-stock-warning)]/10'
                               : 'text-[var(--color-stock-critical)] border border-[var(--color-stock-critical)]/30 bg-[var(--color-stock-critical)]/10'
                           }`}
                         >
-                          {row.status === 'ALLOCATED' ? t('status.allocated') : row.status === 'SUBMITTED' ? t('status.submitted') : t('status.refused')}
+                          {t(`status.${displayStatus}`)}
                         </span>
                       </td>
                       <td className="px-3 py-2 font-mono text-[11px] text-[var(--text-muted)]">
@@ -185,7 +209,8 @@ export default async function PharmacyDashboard({
                         {row.decided_at ? new Date(row.decided_at).toLocaleDateString(locale) : '—'}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                   {rows.length === 0 && (
                     <tr>
                       <td colSpan={4} className="px-3 py-6 text-center text-[var(--text-muted)]">
@@ -205,8 +230,8 @@ export default async function PharmacyDashboard({
                 id: r.id,
                 code: r.code,
                 facility: facilityName,
-                status: r.status,
-                statusLabel: t(`status.${r.status}`) ?? r.status,
+                status: deliveredIds.has(r.id) ? 'DELIVERED' : r.status,
+                statusLabel: t(`status.${deliveredIds.has(r.id) ? 'DELIVERED' : r.status}`),
                 requestedAgo: '',
                 justification: r.justification,
                 needsDecision: r.status === 'SUBMITTED' || r.status === 'DRAFT',

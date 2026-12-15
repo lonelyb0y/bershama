@@ -241,6 +241,13 @@ select ok(
 -- api.get_product, api.get_batch_stock) are INVOKER and so never appear here --
 -- they are safe by running as the caller under RLS.
 
+-- On a hosted project this schema also holds a platform object we did not
+-- create: public.rls_auto_enable(), the event-trigger function 0066 stripped down
+-- to `postgres` alone. It cannot be moved or dropped by a migration, and it is
+-- not reachable by any client role. So the assertion is the property that is
+-- true everywhere: no DEFINER function in `public` may be executable by a client.
+-- A repository function that forgot to revoke its default PUBLIC grant fails
+-- here; the platform's unreachable one does not.
 select is_empty(
   $$
   select p.proname
@@ -248,8 +255,10 @@ select is_empty(
   join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public'
     and p.prosecdef
+    and (has_function_privilege('anon', p.oid, 'EXECUTE')
+         or has_function_privilege('authenticated', p.oid, 'EXECUTE'))
   $$,
-  'no SECURITY DEFINER function sits in the public schema'
+  'no SECURITY DEFINER function in public is executable by a client role'
 );
 
 -- ── and none of them is reachable by an anonymous caller ───────────────────────
@@ -342,6 +351,13 @@ select is_empty(
         'create_vehicle', 'create_trip', 'add_trip_stop',
         'dispatch_trip', 'start_trip', 'arrive_at_stop',
         'complete_stop', 'fail_stop', 'complete_trip',
+        -- M4 custody, migration 20260101000081. handoff_trip moves reserved stock
+        -- out of its warehouse balance into the trip's in-transit location, and
+        -- return_stop moves undelivered stock back. Both write balances and the
+        -- ledger, so they are definer for the same private-schema reason as the
+        -- rest, and both authorise the caller themselves: the warehouse roles or
+        -- the assigned driver, always inside the caller's tenant.
+        'handoff_trip', 'return_stop',
         -- M4 follow-ups, and the catalogue pair. api.update_product carries
         -- p_is_active because the catalogue form edits a product and its active flag
         -- together, and making that two round trips left a product whose name had

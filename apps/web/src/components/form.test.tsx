@@ -138,15 +138,42 @@ describe('labels and accessibility', () => {
     expect(screen.getByText('Enter the lot number')).toBeInTheDocument();
   });
 
-  it('leaves a field un-invalid when it has no error', () => {
+  it('marks a field without an error as explicitly not invalid', () => {
     render(<Harness onSubmit={() => {}} />);
     const lot = screen.getByRole('textbox', { name: /Lot number/ });
-    expect(lot).not.toHaveAttribute('aria-invalid');
+    // "false", not absent: Firefox and Safari expose an empty required field
+    // as invalid from page load, so an unset aria-invalid is announced as
+    // "invalid entry" the moment a user tabs into a field they have not
+    // touched yet.
+    expect(lot).toHaveAttribute('aria-invalid', 'false');
   });
 
-  it('announces the error, not just the field', () => {
+  it('marks every field type explicitly not invalid when it has no error', () => {
+    render(<Harness onSubmit={() => {}} />);
+    for (const label of [/Lot number/, /Quantity/, /Correction/, /Reason/, /Note/, /Date/]) {
+      expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'false');
+    }
+  });
+
+  it('announces a blurred field error politely, not through the error element', async () => {
+    const user = userEvent.setup();
     render(<Harness onSubmit={() => {}} errors={{ lot: 'Enter the lot number' }} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('Enter the lot number');
+
+    const lot = screen.getByRole('textbox', { name: /Lot number/ });
+    // The error element itself is not a live region: it is only mounted once
+    // the error exists, and a live region that is shown rather than changed
+    // is not announced reliably.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Enter the lot number')).not.toHaveAttribute('role');
+
+    await user.click(lot);
+    await user.tab();
+
+    const announcer = await waitFor(
+      () => screen.getByText('Lot number: Enter the lot number'),
+      { timeout: 3000 },
+    );
+    expect(announcer).toHaveAttribute('aria-live', 'polite');
   });
 });
 
@@ -266,6 +293,14 @@ describe('dates and direction', () => {
 });
 
 describe('select', () => {
+  it('does not put a placeholder attribute on the select element', () => {
+    render(<Harness onSubmit={() => {}} />);
+    // `placeholder` is not a valid attribute on a <select>; the Field shell
+    // hands every control a placeholder for :placeholder-shown, and the
+    // select must drop it rather than render it.
+    expect(screen.getByLabelText(/Reason/)).not.toHaveAttribute('placeholder');
+  });
+
   it('renders a placeholder that is not a valid choice', async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();

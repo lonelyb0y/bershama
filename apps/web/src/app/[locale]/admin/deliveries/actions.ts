@@ -93,3 +93,26 @@ export async function dispatchTripAction(
   revalidatePath('/admin/deliveries');
   return OK;
 }
+
+/**
+ * The physical handoff, recorded before the van moves.
+ *
+ * This is not the same event as dispatch. Dispatch assigns a driver and a vehicle;
+ * this says the boxes changed hands. The driver's start_trip refuses until it has
+ * happened, because a signature at a pharmacy is evidence only if the stock
+ * actually left the warehouse.
+ */
+export async function handoffTripAction(
+  _prev: DeliveryActionResult,
+  formData: FormData,
+): Promise<DeliveryActionResult> {
+  const api = await getSupabaseApi();
+  const { error } = await api.rpc('handoff_trip', {
+    p_trip_id: String(formData.get('trip_id') ?? ''),
+  });
+
+  if (error) return translateDbError(error);
+
+  revalidatePath('/admin/deliveries');
+  return OK;
+}

@@ -208,13 +208,29 @@ export default async function AnalyticsPage({
           </div>
 
           {/* Disclosure ── */}
-          <div className="border-t border-[var(--border)] pt-4">
-            <button className="flex items-center gap-2 text-[11px] font-mono font-semibold text-[var(--primary-text, var(--primary))] hover:text-[var(--primary-text, var(--primary))]/90 transition-colors py-1">
-              <span className="w-3 h-3 text-[var(--primary-text, var(--primary))]" />
-              <span>{t('stockValue.showNumbers')}</span>
-              <span className="text-[11px] text-[var(--text-muted)] font-normal">(Table twin · 30 daily data rows)</span>
-            </button>
-          </div>
+          <details className="border-t border-[var(--border)] pt-4">
+            <summary className="cursor-pointer text-[11px] font-mono font-semibold text-[var(--primary-text, var(--primary))] hover:text-[var(--primary-text, var(--primary))]/90 transition-colors py-1">
+              {t('stockValue.showNumbers')}
+            </summary>
+            <div className="mt-4 overflow-x-auto rounded-lg border">
+              <table className="w-full border-collapse text-[13px]">
+                <thead>
+                  <tr className="border-b bg-[var(--surface)]/50 text-[11px] font-mono text-[var(--text-muted)] uppercase tracking-wider">
+                    <th scope="col" className="px-3 py-2 text-left">{t('date')}</th>
+                    <th scope="col" className="px-3 py-2 text-right">{t('stockValue.netDelta')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]/30">
+                  {chartPoints.map((point) => (
+                    <tr key={point.label} className="hover:bg-[var(--surface-2)]/50 transition-colors">
+                      <td className="px-3 py-2 text-left tabular-nums text-[var(--text)]">{point.label}</td>
+                      <td data-value-minor={String(point.value)} className="px-3 py-2 text-right tabular-nums text-[var(--text-muted)]">{point.display}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         </section>
 
         {/* ── EXPIRY ANALYTICS PANEL ── */}
@@ -286,7 +302,7 @@ export default async function AnalyticsPage({
                       {row.isDead ? (
                         <span className="text-[var(--color-stock-critical)] font-medium">{t('notMoving')}</span>
                       ) : (
-                        <span className="font-mono text-[var(--text)]">{row.daysCover} {t('days')}</span>
+                        <span className="font-mono text-[var(--text)]">{t('days', { days: row.daysCover ?? 0 })}</span>
                       )}
                     </td>
                   </tr>

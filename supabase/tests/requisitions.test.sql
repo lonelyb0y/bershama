@@ -286,6 +286,10 @@ select is(
 );
 
 -- ── 5. a shortage is recorded, not raised ───────────────────────────────────
+--
+-- Raised by the requester, because requested_by is the caller and the approver
+-- below may not approve their own request.
+select pg_temp.as_requester();
 
 insert into public.requisitions (id, tenant_id, code, facility_id, status, justification)
 values ('33333333-0000-4000-8000-000000000062', pg_temp.req_tenant(), 'REQ-0002', '33333333-0000-4000-8000-000000000022', 'SUBMITTED', 'Too much');
@@ -293,6 +297,8 @@ values ('33333333-0000-4000-8000-000000000062', pg_temp.req_tenant(), 'REQ-0002'
 -- 900 requested against 30 free (A 100 - 100 reserved, B 50 - 20 reserved).
 insert into public.requisition_lines (tenant_id, requisition_id, product_id, qty_requested)
 values (pg_temp.req_tenant(), '33333333-0000-4000-8000-000000000062', '33333333-0000-4000-8000-000000000041', 900);
+
+select pg_temp.as_approver();
 
 select lives_ok(
   $$ select api.allocate_requisition('33333333-0000-4000-8000-000000000062') $$,

@@ -22,7 +22,7 @@ import { cache } from 'react';
 
 import { asWhoAmI } from '@/lib/mappers';
 import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
-import type { AppRole, SessionInfo } from '@/lib/types';
+import type { SessionInfo } from '@/lib/types';
 
 export { homeRouteForRole, ROLES_BY_SURFACE, type Surface } from './roles';
 
@@ -34,10 +34,6 @@ export { homeRouteForRole, ROLES_BY_SURFACE, type Surface } from './roles';
  */
 export const getSession = cache(async (): Promise<SessionInfo | null> => {
   const supabase = await getSupabase();
-
-  // The api client, because the identity call below is an api.* function and
-  // needs the profile headers. Same session, same cookies, different address.
-  const api = await getSupabaseApi();
 
   const {
     data: { user },
@@ -51,6 +47,7 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
   // One call returns identity, tenant and role together. It returns zero rows
   // for a user with no profile yet, or with an inactive profile, both of which
   // must read as "no session" rather than as a broken tenant.
+  const api = await getSupabaseApi();
   const { data, error: rpcError } = await api.rpc('whoami').maybeSingle();
 
   if (rpcError) {
@@ -81,25 +78,6 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
     };
   }
 
-  // No profile row yet (e.g. accounts created via the Admin API before the
-  // seed ran). Fall back to the role and tenant carried in the signed JWT's
-  // user_metadata. The JWT is issued by Supabase and cannot be forged by the
-  // client, so both are trustworthy. RLS still enforces tenant isolation at
-  // query time.
-  const role = (user.user_metadata?.role as AppRole) ?? 'ANALYST';
-  const tenantId = (user.user_metadata?.tenant_id as string) ?? '';
-  return {
-    userId: user.id,
-    tenantId,
-    role,
-    fullName: user.user_metadata?.full_name ?? '',
-    fullNameAr: null,
-    phone: user.phone ?? null,
-    notifications: { expiry: true, deliveries: true, requisitions: true },
-    locale: 'en',
-    tenantSlug: '',
-    currencyCode: 'EGP',
-    vatRate: 0,
-    timezone: 'Africa/Cairo',
-  };
+  // An Auth user still needs an active database profile to use the console.
+  return null;
 });

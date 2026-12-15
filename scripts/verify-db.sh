@@ -21,20 +21,23 @@
 set -euo pipefail
 
 PORT="${1:-55432}"
-SOCKET_DIR="$(mktemp -d /tmp/pf-verify-sock.XXXXXX)"
-PGDATA_DIR="$(mktemp -d /tmp/pf-verify-data.XXXXXX)"
 DB_NAME="bershama_verify"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-export PGHOST="$SOCKET_DIR" PGPORT="$PORT" PGUSER=postgres
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m  ok\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m  FAIL\033[0m %s\n' "$*" >&2; exit 1; }
 
+# The trap is installed before either dir exists, so a failure between the two
+# mktemp calls still removes the one that was created.
+SOCKET_DIR=""
+PGDATA_DIR=""
 cleanup() {
-  pg_ctl -D "$PGDATA_DIR" -m immediate stop >/dev/null 2>&1 || true
-  rm -rf "$PGDATA_DIR" "$SOCKET_DIR"
+  if [ -n "$PGDATA_DIR" ]; then
+    pg_ctl -D "$PGDATA_DIR" -m immediate stop >/dev/null 2>&1 || true
+    rm -rf "$PGDATA_DIR"
+  fi
+  [ -z "$SOCKET_DIR" ] || rm -rf "$SOCKET_DIR"
 }
 trap cleanup EXIT
 
@@ -79,9 +82,34 @@ require_pg_bin() {
        client): it provides initdb and pg_ctl under /usr/lib/postgresql/<major>/bin."
 }
 
+# ── scratch dirs ─────────────────────────────────────────────────────────────
+#
+# Honour TMPDIR when it is set, so scratch lives where the caller's environment
+# says it belongs; /tmp remains the default.
+SCRATCH_ROOT="${TMPDIR:-/tmp}"
+[ -d "$SCRATCH_ROOT" ] ||
+  die "TMPDIR '$SCRATCH_ROOT' is not a directory. Point TMPDIR at a writable scratch directory."
+[ -w "$SCRATCH_ROOT" ] ||
+  die "TMPDIR '$SCRATCH_ROOT' is not writable."
+
+# A Unix socket path is limited to 107 bytes (sun_path is 108 with the NUL).
+# The socket ends up at <SOCKET_DIR>/.s.PGSQL.<port>, so a long TMPDIR would
+# make postgres unable to bind. Fail before creating anything, with the number.
+SOCKET_TEMPLATE="$SCRATCH_ROOT/pf-verify-sock.XXXXXX"
+SOCKET_SUFFIX=".s.PGSQL." # postgres appends this plus the port to the dir
+SOCKET_PATH_LEN=$(( ${#SOCKET_TEMPLATE} + 1 + ${#SOCKET_SUFFIX} + ${#PORT} ))
+[ "$SOCKET_PATH_LEN" -le 107 ] ||
+  die "socket path would be $SOCKET_PATH_LEN bytes (limit 107); set TMPDIR to a shorter path."
+
+# Validate every prerequisite before anything is created on disk.
 for required_bin in initdb pg_ctl psql; do
   require_pg_bin "$required_bin"
 done
+
+SOCKET_DIR="$(mktemp -d "$SOCKET_TEMPLATE")"
+PGDATA_DIR="$(mktemp -d "$SCRATCH_ROOT/pf-verify-data.XXXXXX")"
+
+export PGHOST="$SOCKET_DIR" PGPORT="$PORT" PGUSER=postgres
 
 # ── 1. throwaway cluster ─────────────────────────────────────────────────────
 log "Initialising a throwaway PostgreSQL cluster on port $PORT"

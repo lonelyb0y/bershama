@@ -13,13 +13,10 @@ import { ServiceWorkerRegistration } from '@/components/delivery/service-worker-
 import { ArriveButton } from '@/components/delivery/stop-actions';
 import { SignSheet } from '@/components/delivery/stop-actions';
 import { FailStopForm } from '@/components/delivery/stop-actions';
+import { ReturnStockForm } from '@/components/delivery/stop-actions';
 
 type TripRow = Database['public']['Tables']['trips']['Row'];
 type StopRow = Database['public']['Tables']['delivery_stops']['Row'];
-
-async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
 
 export default async function DriverPage({
   params,
@@ -52,13 +49,20 @@ export default async function DriverPage({
     ? (
         await supabase
           .from('delivery_stops')
-          .select('id, sequence, status, facility_id, arrived_at, delivered_at, latitude, longitude')
+          .select('id, sequence, status, facility_id, requisition_id, arrived_at, delivered_at, latitude, longitude')
           .eq('trip_id', trip.id)
           .order('sequence', { ascending: true })
       ).data ?? []
     : [];
 
   const stopList: StopRow[] = stops as StopRow[];
+
+  const returnedStops = trip && stopList.length > 0
+    ? await supabase.from('delivery_returns').select('stop_id').in('stop_id', stopList.map((s) => s.id))
+    : null;
+  const returnedStopIds = new Set(
+    ((returnedStops?.data ?? []) as Array<{ stop_id: string }>).map((r) => r.stop_id),
+  );
 
   const pendingStops = stopList.filter(
     (s) => s.status !== 'DELIVERED' && s.status !== 'FAILED'
@@ -89,7 +93,7 @@ export default async function DriverPage({
                 <span className="font-arabic text-[11px] text-[var(--text-muted)] font-normal">{t('runConsole.arName')}</span>
               </div>
               <h1 className="pf-display text-[1.25rem] font-semibold tracking-[-0.02em] text-[var(--text)]">
-                {t('runConsole.subtitle')}
+                {tDel('driver.title')}
               </h1>
             </div>
             <div className="flex items-center gap-3 bg-[var(--surface-2)] px-3 py-2 rounded-lg border border-[var(--border)]/30">
@@ -127,7 +131,7 @@ export default async function DriverPage({
                   <p className="mt-3 text-[13px]">{t('stops.empty')}</p>
                 </div>
               ) : (
-                stopList.map((stop, i) => (
+                stopList.map((stop) => (
                   <div
                     key={stop.id}
                     data-testid={`stop-${stop.sequence}`}
@@ -144,21 +148,38 @@ export default async function DriverPage({
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono ${
                           stop.status === 'DELIVERED'
                             ? 'text-[var(--color-stock-ok)] border border-[var(--color-stock-ok)]/30 bg-[var(--color-stock-ok)]/10'
+                            : stop.status === 'FAILED'
+                            ? 'text-[var(--color-stock-critical)] border border-[var(--color-stock-critical)]/30 bg-[var(--color-stock-critical)]/10'
+                            : stop.status === 'ARRIVED'
+                            ? 'text-sky-600 border border-sky-600/30 bg-sky-600/10'
                             : 'text-[var(--color-stock-warning)] border border-[var(--color-stock-warning)]/30 bg-[var(--color-stock-warning)]/10'
                         }`}
                       >
-                        {stop.status === 'DELIVERED' ? t('status.done') : t('status.pending')}
+                        {stop.status === 'DELIVERED'
+                          ? t('status.done')
+                          : stop.status === 'ARRIVED'
+                          ? t('status.arrived')
+                          : stop.status === 'FAILED'
+                          ? t('status.failed')
+                          : t('status.pending')}
                       </span>
                     </div>
-                    {stop.status === 'PENDING' && (
+                    {(stop.status === 'PENDING' || stop.status === 'ARRIVED') && (
                       <div className="flex items-center gap-2 ml-4">
-                        <ArriveButton
-                          stopId={stop.id}
-                          latitude={String(stop.latitude ?? '')}
-                          longitude={String(stop.longitude ?? '')}
-                          labels={{ arrive: tDel('driver.arrive'), queued: tDel('driver.queued') }}
-                          messages={{}}
-                        />
+                        {stop.status === 'PENDING' && (
+                          <ArriveButton
+                            stopId={stop.id}
+                            latitude={String(stop.latitude ?? '')}
+                            longitude={String(stop.longitude ?? '')}
+                            labels={{ arrive: tDel('driver.arrive'), queued: tDel('driver.queued') }}
+                            messages={{
+                              arrive_first: tDel('messages.arrive_first'),
+                              not_your_stop: tDel('messages.not_your_stop'),
+                              not_your_run: tDel('messages.not_your_run'),
+                            }}
+                          />
+                        )}
+                        {stop.status === 'ARRIVED' && (
                         <SignSheet
                           stopId={stop.id}
                           latitude={String(stop.latitude ?? '')}
@@ -176,9 +197,18 @@ export default async function DriverPage({
                             unsignedReasonPlaceholder: tDel('driver.unsignedReasonPlaceholder'),
                             signed: tDel('driver.signed'),
                           }}
-                          messages={{}}
-                          meanings={tDel('driver.meanings') as unknown as Record<string, string>}
+                          messages={{
+                            recipient_required: tDel('messages.recipient_required'),
+                            meaning_required: tDel('messages.meaning_required'),
+                            signature_or_reason_required: tDel('messages.signature_or_reason_required'),
+                            arrive_first: tDel('messages.arrive_first'),
+                            stock_not_handed_over: tDel('messages.stock_not_handed_over'),
+                            no_reserved_stock: tDel('messages.no_reserved_stock'),
+                            not_your_stop: tDel('messages.not_your_stop'),
+                          }}
+                          meanings={tDel.raw('driver.meanings') as Record<string, string>}
                         />
+                        )}
                         <FailStopForm
                           stopId={stop.id}
                           labels={{
@@ -187,9 +217,36 @@ export default async function DriverPage({
                             reasonPlaceholder: tDel('driver.reasonPlaceholder'),
                             queued: tDel('driver.queued'),
                           }}
-                          messages={{}}
-                          reasons={tDel('driver.failReasons') as unknown as Record<string, string>}
+                          messages={{
+                            not_your_stop: tDel('messages.not_your_stop'),
+                            not_your_run: tDel('messages.not_your_run'),
+                          }}
+                          reasons={tDel.raw('driver.failReasons') as Record<string, string>}
                         />
+                      </div>
+                    )}
+                    {stop.status === 'FAILED' && stop.requisition_id !== null && (
+                      <div className="mt-2 ml-4">
+                        {returnedStopIds.has(stop.id) ? (
+                          <p className="text-xs text-[var(--text-muted)]">{tDel('driver.returned')}</p>
+                        ) : (
+                        <ReturnStockForm
+                          stopId={stop.id}
+                          labels={{
+                            submit: tDel('driver.returnSubmit'),
+                            reason: tDel('driver.returnReason'),
+                            reasonPlaceholder: tDel('driver.reasonPlaceholder'),
+                            hint: tDel('driver.returnHint'),
+                          }}
+                          messages={{
+                            return_role: tDel('messages.return_role'),
+                            return_needs_failure: tDel('messages.return_needs_failure'),
+                            return_reason_required: tDel('messages.return_reason_required'),
+                            nothing_to_return: tDel('messages.nothing_to_return'),
+                            stop_unknown: tDel('messages.stop_unknown'),
+                          }}
+                        />
+                        )}
                       </div>
                     )}
                   </div>
@@ -210,7 +267,12 @@ export default async function DriverPage({
                 start: tDel('driver.start'),
                 close: tDel('driver.closeRun'),
               }}
-              messages={{}}
+              messages={{
+                stock_not_handed_over: tDel('messages.stock_not_handed_over'),
+                stock_still_in_transit: tDel('messages.stock_still_in_transit'),
+                not_your_run: tDel('messages.not_your_run'),
+                trip_not_in_transit: tDel('messages.trip_not_in_transit'),
+              }}
             />
           </section>
         )}

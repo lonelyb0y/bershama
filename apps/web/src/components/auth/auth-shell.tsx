@@ -72,7 +72,7 @@ export async function AuthShell({
 
       {/* ── the split ─────────────────────────────────────────────────────── */}
       <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-10 sm:px-6 sm:py-14">
-        <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-12">
+        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-12">
           <div className="min-w-0 max-w-xl">
             <p className="pf-mono text-[11px] tracking-[0.08em] text-[var(--text-muted)] uppercase">
               {eyebrow}

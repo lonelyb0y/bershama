@@ -6,9 +6,10 @@ import {
   arriveAtStopAction,
   completeStopAction,
   failStopAction,
+  returnStopAction,
 } from '@/app/[locale]/driver/actions';
 import { OK, type DeliveryActionResult } from '@/lib/delivery/errors';
-import { deviceId, newIntentId, idbQueueStore } from '@/lib/delivery/offline-queue';
+import { deviceId, intentFromForm, newIntentId, idbQueueStore } from '@/lib/delivery/offline-queue';
 import { SignaturePad } from './signature-pad';
 
 /**
@@ -33,7 +34,7 @@ import { SignaturePad } from './signature-pad';
  */
 function useStopAction(
   action: (prev: DeliveryActionResult, formData: FormData) => Promise<DeliveryActionResult>,
-  intentFor?: () => { kind: 'arrive' | 'sign' | 'fail'; payload: Record<string, string> } | null,
+  intentFor?: (formData: FormData) => { kind: 'arrive' | 'sign' | 'fail'; payload: Record<string, string> } | null,
 ) {
   const [state, formAction, pending] = useActionState<DeliveryActionResult, FormData>(action, OK);
   const [queued, setQueued] = useState(false);
@@ -48,7 +49,7 @@ function useStopAction(
       // Wrapping the action in a transition so a transport failure can be caught
       // here. useActionState hands the form a dispatcher; this adds the one case
       // the dispatcher cannot express -- "the call never arrived".
-      const intent = intentFor?.();
+      const intent = intentFor?.(formData);
       if (intent && typeof navigator !== 'undefined' && !navigator.onLine) {
         await idbQueueStore.put({
           id: newIntentId(intent.kind, new Date().toISOString()),
@@ -105,7 +106,9 @@ export function ArriveButton({
   labels: { arrive: string; queued: string };
   messages: Record<string, string>;
 }) {
-  const { state, submit, pending, queued, summaryRef } = useStopAction(arriveAtStopAction);
+  const { state, submit, pending, queued, summaryRef } = useStopAction(arriveAtStopAction, (fd) =>
+    intentFromForm('arrive', fd),
+  );
 
   return (
     <form action={submit} className="space-y-2">
@@ -163,10 +166,7 @@ export function SignSheet({
   const [signature, setSignature] = useState<string | null>(null);
   const [unsigned, setUnsigned] = useState(false);
 
-  const intentFor = useCallback(
-    () => null,
-    [],
-  );
+  const intentFor = useCallback((fd: FormData) => intentFromForm('sign', fd), []);
   const { state, submit, pending, queued, summaryRef } = useStopAction(completeStopAction, intentFor);
 
   return (
@@ -262,8 +262,9 @@ export function FailStopForm({
   messages: Record<string, string>;
   reasons: Record<string, string>;
 }) {
-  const { state, submit, pending, queued, summaryRef } = useStopAction(failStopAction);
-
+  const { state, submit, pending, queued, summaryRef } = useStopAction(failStopAction, (fd) =>
+    intentFromForm('fail', fd),
+  );
   return (
     <form action={submit} className="space-y-2" data-testid={`fail-${stopId}`}>
       <input placeholder=" " type="hidden" name="stop_id" value={stopId} />
@@ -288,6 +289,55 @@ export function FailStopForm({
         className="w-full rounded-lg border border-red-500/60 px-4 py-2 text-sm font-medium text-red-600 disabled:opacity-60"
       >
         {queued ? labels.queued : labels.fail}
+      </button>
+    </form>
+  );
+}
+
+/**
+ * The physical return after a failed stop.
+ *
+ * A failure is a fact about the delivery; the stock is a separate fact. The run
+ * cannot close while it still holds stock, so this is the only way out of a failed
+ * stop that carried a requisition. Not queued: the driver is back at the warehouse
+ * when it happens, and api.return_stop is repeat-safe if the response is lost.
+ */
+export function ReturnStockForm({
+  stopId,
+  labels,
+  messages,
+}: {
+  stopId: string;
+  labels: { submit: string; reason: string; reasonPlaceholder: string; hint: string };
+  messages: Record<string, string>;
+}) {
+  const [state, submit, pending] = useActionState<DeliveryActionResult, FormData>(returnStopAction, OK);
+  const error = !state.ok ? state.errors[0] : null;
+
+  return (
+    <form action={submit} className="space-y-2" data-testid={`return-${stopId}`}>
+      <input type="hidden" name="stop_id" value={stopId} />
+      {error && (
+        <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/5 p-2 text-xs text-red-600">
+          {messages[error.code] ?? error.message ?? error.code}
+        </p>
+      )}
+      <label className="pf-field block">
+        <span className="pf-field__label">{labels.reason}</span>
+        <input
+          name="reason"
+          required
+          placeholder={labels.reasonPlaceholder}
+          className="w-full rounded-2xl border bg-transparent px-3"
+        />
+      </label>
+      <p className="text-[11px] leading-snug text-[var(--text-muted)]">{labels.hint}</p>
+      <button
+        type="submit"
+        disabled={pending}
+        className="w-full rounded-lg border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--text)] disabled:opacity-60"
+      >
+        {labels.submit}
       </button>
     </form>
   );

@@ -14,7 +14,7 @@
 
 begin;
 
-select plan(23);
+select plan(28);
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 -- Two tenants, two users each. The users are inserted straight into auth.users
@@ -243,6 +243,47 @@ select results_eq(
   $$select action::text from public.audit_logs where action = 'fixture'$$,
   array['fixture'],
   'the audit row is unchanged after the rejected mutations'
+);
+
+-- ── MFA gate (migrations 74/83): reads stay open, writes need aal2 ───────────
+-- A RESTRICTIVE policy declared FOR ALL is ANDed into SELECT too, so 74 as
+-- written hid every profile row from a TENANT_ADMIN at aal1 -- including
+-- their own, which api.whoami() needs. 83 splits the policy per write command.
+
+set local role authenticated;
+set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+
+select results_eq(
+  $$select full_name from public.profiles where id = (select auth.uid())$$,
+  array['Admin A Renamed'],
+  'a TENANT_ADMIN at aal1 can still read their own profile'
+);
+
+select lives_ok(
+  $$update public.profiles set full_name = 'Sneaky'
+    where id = (select auth.uid())$$,
+  'the aal1 update executes without error (the restrictive policy filters the row)'
+);
+
+select results_eq(
+  $$select full_name from public.profiles where id = (select auth.uid())$$,
+  array['Admin A Renamed'],
+  'the blocked update left the profile unchanged'
+);
+
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+
+select lives_ok(
+  $$update public.profiles set full_name = 'Admin A2'
+    where id = (select auth.uid())$$,
+  'a TENANT_ADMIN at aal2 can update their profile'
+);
+
+select results_eq(
+  $$select full_name::text from public.profiles where id = (select auth.uid())$$,
+  array['Admin A2'],
+  'the aal2 update actually changed the row'
 );
 
 select * from finish();

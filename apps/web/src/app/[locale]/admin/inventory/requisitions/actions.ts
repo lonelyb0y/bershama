@@ -64,6 +64,10 @@ function translateDbError(error: { code?: string; message: string }): Requisitio
   if (m.includes('both names are required')) return fail('form', 'namesRequired');
   if (m.includes('a requisition with no lines')) return fail('form', 'emptyRequest');
   if (m.includes('a rejection needs a reason')) return fail('note', 'reasonRequired');
+  if (m.includes('you cannot approve your own')) return fail('form', 'selfApprove');
+  if (m.includes('only a SUBMITTED one')) return fail('form', 'notSubmitted');
+  if (m.includes('no SUBMITTED requisition')) return fail('form', 'notSubmitted');
+  if (m.includes('no DRAFT requisition')) return fail('form', 'notYourDraft');
 
   return { ok: false, errors: [{ field: 'form', message: m }], code: 'unknown' };
 }
@@ -141,15 +145,21 @@ export async function createRequisition(
   return { ok: true, errors: [], code: (data as { id?: string } | null)?.id };
 }
 
-export async function submitRequisition(form: FormData): Promise<void> {
+export async function submitRequisition(
+  _prev: RequisitionActionResult,
+  form: FormData,
+): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
   const api = await getSupabaseApi();
 
-  await api.rpc('submit_requisition', {
+  const { error } = await api.rpc('submit_requisition', {
     p_requisition_id: String(form.get('requisitionId') ?? ''),
   });
 
+  if (error) return translateDbError(error);
+
   revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  return { ok: true, errors: [] };
 }
 
 /**
@@ -161,28 +171,40 @@ export async function submitRequisition(form: FormData): Promise<void> {
  * and the decision are the same round trip, and the figure on screen is the
  * figure that was committed.
  */
-export async function approveRequisition(form: FormData): Promise<void> {
+export async function approveRequisition(
+  _prev: RequisitionActionResult,
+  form: FormData,
+): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
   const api = await getSupabaseApi();
 
-  await api.rpc('allocate_requisition', {
+  const { error } = await api.rpc('allocate_requisition', {
     p_requisition_id: String(form.get('requisitionId') ?? ''),
   });
 
+  if (error) return translateDbError(error);
+
   revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  return { ok: true, errors: [] };
 }
 
-export async function rejectRequisition(form: FormData): Promise<void> {
+export async function rejectRequisition(
+  _prev: RequisitionActionResult,
+  form: FormData,
+): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
   const api = await getSupabaseApi();
 
   const note = String(form.get('note') ?? '').trim();
-  if (!note) return;
+  if (!note) return fail('note', 'reasonRequired');
 
-  await api.rpc('reject_requisition', {
+  const { error } = await api.rpc('reject_requisition', {
     p_requisition_id: String(form.get('requisitionId') ?? ''),
     p_note: note,
   });
 
+  if (error) return translateDbError(error);
+
   revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  return { ok: true, errors: [] };
 }

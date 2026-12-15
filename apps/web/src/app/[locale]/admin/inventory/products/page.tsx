@@ -157,67 +157,6 @@ export default async function ProductsPage({
           </div>
         </div>
 
-        {/* ── FILTER TOOLBAR ── */}
-        <div className="bg-[var(--surface-raised)] border border-[var(--border)] rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <select
-                defaultValue="all"
-                className="h-9 pl-3 pr-8 bg-[var(--surface-2)] border border-[var(--border)] rounded-lg text-[13px] text-sm text-[var(--text)] focus:border-[var(--primary)] focus:ring-0 appearance-none cursor-pointer"
-              >
-                <option value="all">{t('filter.allForms')}</option>
-                <option value="tablet">{t('filter.tablet')}</option>
-                <option value="sachet">{t('filter.sachet')}</option>
-                <option value="solution">{t('filter.solution')}</option>
-                <option value="powder">{t('filter.powder')}</option>
-                <option value="syringe">{t('filter.syringe')}</option>
-              </select>
-              <span
-                aria-hidden="true"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[16px] text-[var(--text-muted)] pointer-events-none"
-              >
-                <span className="w-3 h-3" />
-              </span>
-            </div>
-            <div className="relative">
-              <select
-                defaultValue="all"
-                className="h-9 pl-3 pr-8 bg-[var(--surface-2)] border border-[var(--border)] rounded-lg text-[13px] text-sm text-[var(--text)] focus:border-[var(--primary)] focus:ring-0 appearance-none cursor-pointer"
-              >
-                <option value="all">{t('filter.allStrengths')}</option>
-                <option value="500mg">{t('filter.strength500')}</option>
-                <option value="875-125mg">{t('filter.strength875')}</option>
-                <option value="100iu">{t('filter.strength100')}</option>
-                <option value="1g">{t('filter.strength1g')}</option>
-                <option value="0.5ml">{t('filter.strength05')}</option>
-              </select>
-              <span
-                aria-hidden="true"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[16px] text-[var(--text-muted)] pointer-events-none"
-              >
-                <span className="w-3 h-3" />
-              </span>
-            </div>
-            <div className="h-4 w-[1px] bg-[var(--border)] hidden sm:block mx-1" />
-            <label className="h-9 px-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] flex items-center gap-2 cursor-pointer hover:border-[var(--border)]/60 transition-colors select-none">
-              <input
-                type="checkbox"
-                className="w-3 h-3 rounded border-[var(--border)] text-[var(--primary)] focus:ring-0 focus:ring-offset-0 bg-[var(--surface)]"
-              />
-              <span className="text-[13px] text-sm text-[var(--text)]">{t('filter.rx')}</span>
-            </label>
-            <label className="h-9 px-3 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] flex items-center gap-2 cursor-pointer hover:border-[var(--border)]/60 transition-colors select-none">
-              <span className="w-4 h-4 text-[var(--primary)]" />
-              <span className="text-[13px] text-sm text-[var(--text)]">{t('filter.coldChain')}</span>
-            </label>
-          </div>
-          <button
-            className="h-9 px-3 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-muted)] text-[var(--text)] border border-[var(--border)] text-[11px] text-xs flex items-center gap-1 transition-colors duration-150"
-          >
-            <span className="w-4 h-4" /> {t('filter.displayOptions')}
-          </button>
-        </div>
-
         {/* ── DENSE TABLE ── */}
         <div className="mt-4 bg-[var(--surface-raised)] border border-[var(--border)] rounded-xl overflow-hidden flex flex-col flex-1">
           <div className="overflow-x-auto w-full">
@@ -333,35 +272,6 @@ export default async function ProductsPage({
           <div className="mt-auto border-t border-[var(--border)]/20 bg-[var(--surface)] px-4 py-2 flex flex-col sm:flex-row items-center justify-between gap-2">
             <div className="text-[11px] font-mono text-[var(--text-muted)]">
               {t('showing', { count: products.length, total: products.length })} {t('activeProducts')}
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1 text-[11px] font-mono text-[var(--text-muted)]">
-                <span>{t('rows')}</span>
-                <select
-                  defaultValue="50"
-                  className="h-7 px-2 bg-[var(--surface-2)] border border-[var(--border)] rounded text-[11px] font-mono text-[var(--text)] focus:ring-0 focus:border-[var(--primary)]"
-                >
-                  <option value="50">{t('rows50')}</option>
-                  <option value="100">{t('rows100')}</option>
-                  <option value="250">{t('rows250')}</option>
-                </select>
-              </div>
-              <div className="h-4 w-[1px] bg-[var(--border)]" />
-              <div className="flex items-center gap-1 text-[11px] font-mono text-[var(--text-muted)]">
-                <span className="px-2">{t('page', { current: 1, total: 1 })}</span>
-                <button
-                  disabled
-                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--surface-2)] border border-[var(--border)]/20 text-[var(--text-muted)]/40 cursor-not-allowed"
-                >
-                  <span className="w-3 h-3" />
-                </button>
-                <button
-                  disabled
-                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--surface-2)] border border-[var(--border)]/20 text-[var(--text-muted)]/40 cursor-not-allowed"
-                >
-                  <span className="w-3 h-3" />
-                </button>
-              </div>
             </div>
           </div>
         </div>

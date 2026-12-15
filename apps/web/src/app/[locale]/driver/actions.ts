@@ -19,8 +19,28 @@
 
 import { revalidatePath } from 'next/cache';
 
-import { getSupabaseApi } from '@/lib/supabase/server';
+import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
+import { getSession } from '@/lib/session';
 import { OK, translateDbError, type DeliveryActionResult } from '@/lib/delivery/errors';
+
+/**
+ * A lost response is not a refusal.
+ *
+ * The offline queue replays an action whose response never arrived. If the
+ * database already committed it, the status guard refuses the replay, and the
+ * queue would file a completed signature under "refused". The status is the
+ * idempotency key: if the stop already reached the state this action records,
+ * the action succeeded, and the queue can clear it.
+ */
+async function stopReached(stopId: string, statuses: string[]): Promise<boolean> {
+  const session = await getSession();
+  if (!session) return false;
+  const db = await getSupabase();
+  const { data } = await db.from('delivery_stops').select('status, trip_id').eq('id', stopId).maybeSingle();
+  if (data === null || !statuses.includes(data.status)) return false;
+  const { data: trip } = await db.from('trips').select('driver_id').eq('id', data.trip_id).maybeSingle();
+  return trip?.driver_id === session.userId;
+}
 
 export async function startTripAction(
   _prev: DeliveryActionResult,
@@ -48,15 +68,21 @@ export async function arriveAtStopAction(
 ): Promise<DeliveryActionResult> {
   const lat = String(formData.get('latitude') ?? '');
   const lng = String(formData.get('longitude') ?? '');
+  const stopId = String(formData.get('stop_id') ?? '');
 
   const api = await getSupabaseApi();
   const { error } = await api.rpc('arrive_at_stop', {
-    p_stop_id: String(formData.get('stop_id') ?? ''),
+    p_stop_id: stopId,
     ...(lat === '' ? {} : { p_latitude: Number(lat) }),
     ...(lng === '' ? {} : { p_longitude: Number(lng) }),
   });
 
-  if (error) return translateDbError(error);
+  if (error) {
+    // Arrived, delivered or failed all mean the arrival happened (or was
+    // superseded by a later event this driver recorded).
+    if (await stopReached(stopId, ['ARRIVED', 'DELIVERED', 'FAILED'])) return OK;
+    return translateDbError(error);
+  }
 
   revalidatePath('/driver');
   return OK;
@@ -74,8 +100,9 @@ export async function completeStopAction(
   const lng = String(formData.get('longitude') ?? '');
 
   const api = await getSupabaseApi();
+  const stopId = String(formData.get('stop_id') ?? '');
   const { error } = await api.rpc('complete_stop', {
-    p_stop_id: String(formData.get('stop_id') ?? ''),
+    p_stop_id: stopId,
     p_recipient_name: String(formData.get('recipient_name') ?? ''),
     p_meaning: String(formData.get('meaning') ?? ''),
     ...(signature === '' ? {} : { p_signature_data: signature }),
@@ -88,7 +115,13 @@ export async function completeStopAction(
     ...(lng === '' ? {} : { p_longitude: Number(lng) }),
   });
 
-  if (error) return translateDbError(error);
+  if (error) {
+    // The proof is written once and the stop is then DELIVERED. A replay after a
+    // lost response finds the signature already stored; that is success, not a
+    // second delivery and not a refusal.
+    if (await stopReached(stopId, ['DELIVERED'])) return OK;
+    return translateDbError(error);
+  }
 
   revalidatePath('/driver');
   return OK;
@@ -99,7 +132,35 @@ export async function failStopAction(
   formData: FormData,
 ): Promise<DeliveryActionResult> {
   const api = await getSupabaseApi();
+  const stopId = String(formData.get('stop_id') ?? '');
   const { error } = await api.rpc('fail_stop', {
+    p_stop_id: stopId,
+    p_reason: String(formData.get('reason') ?? ''),
+  });
+
+  if (error) {
+    if (await stopReached(stopId, ['FAILED'])) return OK;
+    return translateDbError(error);
+  }
+
+  revalidatePath('/driver');
+  return OK;
+}
+
+/**
+ * The physical return of undelivered stock.
+ *
+ * A failed stop keeps its FAILED status and reason; the stock it still holds is a
+ * separate fact. Until this is recorded the run cannot close: the stock would be
+ * in transit with no location anyone could find afterwards. The database returns
+ * the existing return on a replay, so a retry is harmless.
+ */
+export async function returnStopAction(
+  _prev: DeliveryActionResult,
+  formData: FormData,
+): Promise<DeliveryActionResult> {
+  const api = await getSupabaseApi();
+  const { error } = await api.rpc('return_stop', {
     p_stop_id: String(formData.get('stop_id') ?? ''),
     p_reason: String(formData.get('reason') ?? ''),
   });

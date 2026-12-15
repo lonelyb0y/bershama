@@ -6,7 +6,9 @@ import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { RequisitionQueue } from '@/components/inventory/requisition-queue';
 import { NewRequisitionForm } from '@/components/inventory/new-requisition-form';
-import { RequisitionLineEditor, RemoveLineButton } from '@/components/inventory/requisition-line-editor';
+import { RequisitionDecisions } from '@/components/inventory/requisition-decisions';
+import { RemoveLineButton } from '@/components/inventory/requisition-line-editor';
+import { RequisitionLineEditorWithRefresh } from '@/components/inventory/requisition-line-editor-refresh';
 import type { Locale } from '@/i18n/routing';
 import type { Database } from '@/lib/database.types';
 
@@ -43,7 +45,7 @@ export default async function RequisitionsPage({
   const [reqs, lines, products, facilities] = await Promise.all([
     supabase
       .from('requisitions')
-      .select('id, code, facility_id, status, justification, requested_at, decided_at')
+      .select('id, code, facility_id, status, justification, requested_at, decided_at, requested_by')
       .order('requested_at', { ascending: false })
       .limit(50),
     supabase.from('requisition_lines').select('id, requisition_id, product_id, qty_requested, qty_allocated').limit(200),
@@ -71,7 +73,15 @@ export default async function RequisitionsPage({
     linesByReq.set(line.requisition_id, existing);
   }
 
-  const resolvedReqs = reqList.filter((r) => r.status !== 'PENDING' && r.status !== 'DRAFT').slice(0, 4);
+  const sixtyMinutesAgo = new Date().getTime() - 60 * 60_000;
+  const resolvedReqs = reqList
+    .filter(
+      (r) =>
+        (r.status === 'ALLOCATED' || r.status === 'REJECTED' || r.status === 'DISCARDED') &&
+        r.decided_at !== null &&
+        new Date(r.decided_at).getTime() >= sixtyMinutesAgo,
+    )
+    .slice(0, 4);
 
   // The requisition currently opened for line editing
   const openReq = openReqId ? reqList.find((r) => r.id === openReqId) : null;
@@ -95,11 +105,6 @@ export default async function RequisitionsPage({
             <h1 className="pf-display text-[1.25rem] font-semibold tracking-tight mt-1">
               {t('title')}
             </h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <button className="flex items-center gap-1 px-3 py-2 bg-[var(--surface-2)] border border-[var(--border)]/40 rounded-xl text-[var(--text)] text-[11px] font-mono hover:bg-[var(--surface-muted)] transition-colors">
-              <span className="w-3 h-3" /> {t('filterView')}
-            </button>
           </div>
         </div>
       </section>
@@ -146,7 +151,7 @@ export default async function RequisitionsPage({
                   statusLabel: t(`status.${req.status}`) ?? req.status,
                   requestedAgo: '',
                   justification: req.justification,
-                  needsDecision: req.status === 'PENDING' || req.status === 'DRAFT',
+                  needsDecision: req.status === 'SUBMITTED',
                 };
               })}
               labels={{
@@ -217,7 +222,7 @@ export default async function RequisitionsPage({
                     </p>
                   )}
                 </div>
-                <RequisitionLineEditor
+                <RequisitionLineEditorWithRefresh
                   requisitionId={openReq.id}
                   products={productList.map((p) => ({
                     id: p.id,
@@ -227,7 +232,6 @@ export default async function RequisitionsPage({
                     alreadyOnRequest: openReqLines.some((l) => l.product_id === p.id),
                   }))}
                   canWrite={canApprove}
-                  onChanged={() => {}}
                   labels={{
                     add: t('editor.add'),
                     product: t('editor.product'),
@@ -245,28 +249,28 @@ export default async function RequisitionsPage({
                     lineRemoved: t('editor.lineRemoved'),
                   }}
                 />
-                {openReq.status === 'DRAFT' && canApprove && (
-                  <div className="mt-4 flex items-center gap-2">
-                    <form action={async () => {}} className="flex-1">
-                      <input type="hidden" name="requisitionId" value={openReq.id} />
-                      <button
-                        type="submit"
-                        className="w-full rounded-xl bg-[var(--color-brand-600)] px-4 py-2 text-sm font-medium text-white"
-                      >
-                        {t('detail.submit')}
-                      </button>
-                    </form>
-                    <form action={async () => {}} className="flex-1">
-                      <input type="hidden" name="requisitionId" value={openReq.id} />
-                      <button
-                        type="submit"
-                        className="w-full rounded-xl border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--text)]"
-                      >
-                        {t('detail.reject')}
-                      </button>
-                    </form>
-                  </div>
-                )}
+                <RequisitionDecisions
+                  id={openReq.id}
+                  status={openReq.status}
+                  canSubmit={openReq.requested_by === session.userId}
+                  canApprove={canApprove}
+                  labels={{
+                    submit: t('detail.submit'),
+                    approve: t('detail.approve'),
+                    approveHint: t('detail.approveHint'),
+                    reject: t('detail.reject'),
+                    rejectReason: t('detail.rejectReason'),
+                  }}
+                  messages={{
+                    emptyRequest: t('detail.errorEmpty'),
+                    notSubmitted: t('detail.errorNotSubmitted'),
+                    notYourDraft: t('detail.errorNotYourDraft'),
+                    selfApprove: t('detail.errorSelfApprove'),
+                    forbidden: t('detail.errorForbidden'),
+                    reasonRequired: t('detail.errorReasonRequired'),
+                    unknown: t('detail.errorUnknown'),
+                  }}
+                />
               </div>
             </section>
           ) : (
@@ -301,7 +305,7 @@ export default async function RequisitionsPage({
                         </div>
                       </div>
                       <span className="text-[11px] font-mono text-[var(--text-muted)] whitespace-nowrap">
-                        {t('justNow')}
+                        {req.decided_at ? new Date(req.decided_at).toLocaleDateString(locale) : '—'}
                       </span>
                     </div>
                     <div className="mt-2 flex items-center justify-between">
@@ -309,9 +313,8 @@ export default async function RequisitionsPage({
                         className="px-2 py-0.5 rounded-full text-[11px] font-mono text-[var(--color-stock-ok)] border border-[var(--color-stock-ok)]/25 bg-[var(--color-stock-ok)]/12 flex items-center gap-1"
                       >
                         <span className="w-1 h-1 rounded-full bg-[var(--color-stock-ok)]" />
-                        {t('status.allocated')}
+                        {t(`status.${req.status}`)}
                       </span>
-                      <span className="text-[11px] font-mono text-[var(--text-muted)]">Dock Bay 03</span>
                     </div>
                   </div>
                 ))}
