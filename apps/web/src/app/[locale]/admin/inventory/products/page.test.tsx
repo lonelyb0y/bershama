@@ -101,7 +101,10 @@ it('remounts the form when navigating to a different product or to new', async (
   view.rerender(await page('new'));
   expect(screen.getByLabelText(/form.sku/)).toHaveValue('');
   expect(screen.getByRole('combobox', { name: 'form.form' })).toHaveValue('TABLET');
-  expect(screen.getByRole('checkbox', { name: 'form.isActive' })).toBeChecked();
+  // Create cannot set Active or sell price (create_product does not accept
+  // them), so those controls are edit-only rather than silently discarded.
+  expect(screen.queryByRole('checkbox', { name: 'form.isActive' })).toBeNull();
+  expect(screen.queryByLabelText(/form.sellPrice/)).toBeNull();
 });
 
 it('keeps inactive reference labels and selection but prevents newly assigning inactive forms', async () => {
