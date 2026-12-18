@@ -15,6 +15,7 @@ export function AdminMfaPanel() {
   const [status, setStatus] = useState<'loading' | 'ready' | 'verified' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [factorId, setFactorId] = useState<string | null>(null);
+  const [factorState, setFactorState] = useState<'verified' | 'unverified' | null>(null);
   const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,6 +39,7 @@ export function AdminMfaPanel() {
           (item: Factor) => item.factor_type === 'totp' && item.status === 'unverified',
         );
         setFactorId(factor?.id ?? null);
+        setFactorState(factor ? (factor.status === 'verified' ? 'verified' : 'unverified') : null);
         setStatus(assurance.data.currentLevel === 'aal2' ? 'verified' : 'ready');
       } catch {
         if (!cancelled) {
@@ -74,8 +76,25 @@ export function AdminMfaPanel() {
     }
   }
 
-  async function verify(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function restart() {
+    if (busy || !factorId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { error: unenrollError } = await getSupabaseBrowserClient().auth.mfa.unenroll({ factorId });
+      if (unenrollError) throw new Error('MFA unenroll failed');
+      setFactorId(null);
+      setFactorState(null);
+      setSetup(null);
+      setCode('');
+    } catch {
+      setError('enrollError');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify(event: FormEvent<HTMLFormElement>) {    event.preventDefault();
     if (busy || !factorId) return;
     if (!/^[0-9]{6}$/.test(code)) {
       setError('codeError');
@@ -125,6 +144,14 @@ export function AdminMfaPanel() {
         <button type="button" className={buttonClass} disabled={busy} onClick={enroll}>
           {t(busy ? 'working' : 'enroll')}
         </button>
+      ) : null}
+      {status === 'ready' && factorId && factorState === 'unverified' ? (
+        <div className="space-y-3">
+          <p className="text-sm text-[var(--text-muted)]">{t('interruptedHint')}</p>
+          <button type="button" className={buttonClass} disabled={busy} onClick={restart}>
+            {t(busy ? 'working' : 'restart')}
+          </button>
+        </div>
       ) : null}
       {status === 'ready' && factorId ? (
         <>

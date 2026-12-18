@@ -24,6 +24,7 @@ const mfa = {
   getAuthenticatorAssuranceLevel: vi.fn(),
   listFactors: vi.fn(),
   enroll: vi.fn(),
+  unenroll: vi.fn(),
   challengeAndVerify: vi.fn(),
 };
 
@@ -43,6 +44,7 @@ beforeEach(() => {
     error: null,
   });
   mfa.challengeAndVerify.mockResolvedValue({ data: {}, error: null });
+  mfa.unenroll.mockResolvedValue({ data: {}, error: null });
   vi.mocked(getSupabaseBrowserClient).mockReturnValue({ auth: { mfa } } as never);
 });
 
@@ -126,6 +128,18 @@ it('does not claim success if the saved session is still aal1', async () => {
   await user.click(screen.getByRole('button', { name: 'Verify code' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The code was accepted, but this session was not upgraded');
   expect(refresh).not.toHaveBeenCalled();
+});
+
+it('offers a fresh start when a previous setup was never verified', async () => {
+  existing('unverified');
+  show();
+  const user = userEvent.setup();
+  // The code form stays for a secret that was saved; Start over is for one that was not.
+  expect(await screen.findByRole('textbox', { name: '6-digit authenticator code' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Start over' }));
+  expect(mfa.unenroll).toHaveBeenCalledWith({ factorId: 'existing-totp' });
+  expect(await screen.findByRole('button', { name: 'Set up authenticator' })).toBeInTheDocument();
+  expect(screen.queryByRole('textbox')).toBeNull();
 });
 
 it('clears the setup secret after successful enrollment verification', async () => {
