@@ -291,28 +291,31 @@ export function ProductForm({
           <Field label={l.gtin} name="gtin" defaultValue={editing?.gtin ?? ''} error={errorFor('gtin')} dir="ltr" inputMode="numeric" />
           <Field label={l.edaRegNo} name="edaRegNo" defaultValue={editing?.edaRegNo ?? ''} error={errorFor('edaRegNo')} dir="ltr" />
           <Field label={l.shelfLifeMonths} name="shelfLifeMonths" type="number" defaultValue={editing?.shelfLifeMonths ?? 24} error={errorFor('shelfLifeMonths')} required dir="ltr" />
-          {/* Price, in pounds, converted to piastres by the action. text rather than
-              number because a number input drops the trailing zero a price needs --
-              "125" entered as 125.00 becomes 125 and a margin is off by a factor of
-              a hundred. inputMode keeps the numeric keypad on a phone. */}
-          <Field
-            label={l.sellPrice}
-            name="sellPrice"
-            defaultValue={editing && editing.sellPriceMinor > 0 ? (editing.sellPriceMinor / 100).toFixed(2) : ''}
-            error={errorFor('sellPrice')}
-            placeholder="0.00"
-            inputMode="decimal"
-            dir="ltr"
-          />
-          <p className="-mt-2 text-xs text-[color:var(--text-muted)]">{l.sellPriceHint}</p>
+          {/* Price and Active are update-only: create_product does not accept them,
+              so showing them on a new product would silently discard the input. */}
+          {editing && (
+            <>
+              <Field
+                label={l.sellPrice}
+                name="sellPrice"
+                defaultValue={editing.sellPriceMinor > 0 ? (editing.sellPriceMinor / 100).toFixed(2) : ''}
+                error={errorFor('sellPrice')}
+                placeholder="0.00"
+                inputMode="decimal"
+                dir="ltr"
+              />
+              <p className="-mt-2 text-xs text-[color:var(--text-muted)]">{l.sellPriceHint}</p>
+            </>
+          )}
         </div>
 
         <fieldset className="flex flex-wrap gap-4">
           <Check label={l.requiresPrescription} name="requiresPrescription" defaultChecked={editing?.requiresPrescription ?? false} />
           <Check label={l.isControlled} name="isControlled" defaultChecked={editing?.isControlled ?? false} />
           <Check label={l.isColdChain} name="isColdChain" defaultChecked={editing?.isColdChain ?? false} />
-          {/* Checked when new; an unchecked box is omitted and parsed as false on update. */}
-          <Check label={l.isActive} name="isActive" defaultChecked={editing?.isActive ?? true} />
+          {editing && (
+            <Check label={l.isActive} name="isActive" defaultChecked={editing.isActive} />
+          )}
         </fieldset>
 
         <div className="flex items-center gap-2">

@@ -133,6 +133,7 @@ export default async function RequisitionsPage({
                 facilityRequired: t('new.facilityRequired'),
                 errorSummary: t('new.errorSummary'),
                 created: t('new.created'),
+                mfaRequired: t('new.mfaRequired'),
               }}
             />
           </div>

@@ -15,6 +15,7 @@ const labels = {
   title: 'Raise a request', facility: 'Facility', justification: 'Reason',
   justificationHint: 'Optional', submit: 'Create draft', facilityRequired: 'Choose a facility',
   errorSummary: 'Check the fields', created: 'Request created — add lines',
+  mfaRequired: 'Verify your sign-in with your authenticator',
 };
 const queueLabels = Object.fromEntries([
   'code', 'facility', 'status', 'requested', 'justification', 'needsAction', 'canWait', 'all',

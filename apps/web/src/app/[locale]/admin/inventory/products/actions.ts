@@ -268,6 +268,7 @@ export async function addDosageForm(input: unknown): Promise<{
     .toUpperCase()
     .replace(/[^A-Z0-9._-]+/g, '-')
     .replace(/^-+|-+$/g, '')
+    .replace(/^[^A-Z0-9]+/, '')
     .slice(0, 22);
   const code = (slug || 'FORM').padEnd(2, '1');
 

@@ -56,11 +56,13 @@ it('offers only active tenant pharmacies without labelling the first facility as
   }
   expect(screen.queryByText('Warehouse first')).not.toBeInTheDocument();
   expect(screen.queryByText('yourFacility')).not.toBeInTheDocument();
-  expect(NewRequisitionForm).toHaveBeenCalledWith(expect.objectContaining({
+  const newFormProps = (NewRequisitionForm.mock.calls[0] as unknown[])[0];
+  expect(newFormProps).toEqual(expect.objectContaining({
     requisitionsPath: '/pharmacy/requisitions',
     facilities: [{ id: 'pharmacy', nameEn: 'Pharmacy A', nameAr: null, code: 'PA', kind: 'PHARMACY' }],
-  }), undefined);
-  expect(RequisitionQueue).toHaveBeenCalledWith(expect.objectContaining({
+  }));
+  const queueProps = (RequisitionQueue.mock.calls[0] as unknown[])[0];
+  expect(queueProps).toEqual(expect.objectContaining({
     requisitionsPath: '/pharmacy/requisitions', showFilters: false,
-  }), undefined);
+  }));
 });
