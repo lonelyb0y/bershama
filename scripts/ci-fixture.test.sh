@@ -160,7 +160,7 @@ fi
 [ "$*" = '--filter @bershama/web dev --hostname 127.0.0.1' ]
 [ "$NEXT_PUBLIC_SUPABASE_URL" = https://hhtxotmbtviwapraesuc.supabase.co ]
 [ "$NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY" = fake-publishable-key ]
-[ "$SUPABASE_SECRET_KEY" = fake-staging-key ]
+[ -z "${SUPABASE_SECRET_KEY:-}" ]
 touch "$CASE_DIR/app-bound"
 PNPM
 printf '#!/usr/bin/env bash\nexec "$@"\n' > "$work/bin/setsid"
