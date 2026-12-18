@@ -86,6 +86,7 @@ export default async function RequisitionsPage({
   // The requisition currently opened for line editing
   const openReq = openReqId ? reqList.find((r) => r.id === openReqId) : null;
   const openReqLines = openReq ? (linesByReq.get(openReq.id) ?? []) : [];
+  const canEditOpenReq = canApprove && openReq?.status === 'DRAFT' && openReq.requested_by === session.userId;
 
   return (
     <div className="bg-[var(--surface)] text-[var(--text)]">
@@ -209,10 +210,10 @@ export default async function RequisitionsPage({
                             {line.qty_requested} pk
                           </div>
                         </div>
-                        <RemoveLineButton
+                        {canEditOpenReq && <RemoveLineButton
                           lineId={line.id}
                           labels={{ remove: '–', removeLine: t('editor.removeLine') }}
-                        />
+                        />}
                       </div>
                     );
                   })}
@@ -231,7 +232,7 @@ export default async function RequisitionsPage({
                     nameAr: p.name_ar,
                     alreadyOnRequest: openReqLines.some((l) => l.product_id === p.id),
                   }))}
-                  canWrite={canApprove}
+                  canWrite={canEditOpenReq}
                   labels={{
                     add: t('editor.add'),
                     product: t('editor.product'),
@@ -247,13 +248,15 @@ export default async function RequisitionsPage({
                     errorSummary: t('editor.errorSummary'),
                     lineAdded: t('editor.lineAdded'),
                     lineRemoved: t('editor.lineRemoved'),
+                    errorForm: t('editor.errorForm'),
+                    errorMfaRequired: t('editor.errorMfaRequired'),
                   }}
                 />
                 <RequisitionDecisions
                   id={openReq.id}
                   status={openReq.status}
                   canSubmit={openReq.requested_by === session.userId}
-                  canApprove={canApprove}
+                  canApprove={canApprove && openReq.requested_by !== session.userId}
                   labels={{
                     submit: t('detail.submit'),
                     approve: t('detail.approve'),
@@ -268,6 +271,7 @@ export default async function RequisitionsPage({
                     selfApprove: t('detail.errorSelfApprove'),
                     forbidden: t('detail.errorForbidden'),
                     reasonRequired: t('detail.errorReasonRequired'),
+                    mfaRequired: t('detail.errorMfaRequired'),
                     unknown: t('detail.errorUnknown'),
                   }}
                 />

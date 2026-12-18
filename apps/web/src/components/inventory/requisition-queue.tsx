@@ -69,6 +69,7 @@ export function RequisitionQueue({
   labels: l,
   locale,
   showFilters = true,
+  requisitionsPath = '/admin/inventory/requisitions',
 }: {
   rows: RequisitionQueueRow[];
   labels: RequisitionQueueLabels;
@@ -80,6 +81,7 @@ export function RequisitionQueue({
    * a decision that is not theirs.
    */
   showFilters?: boolean;
+  requisitionsPath?: string;
 }) {
   // 'action' is the default: a queue that opens on everything is a queue that has
   // not decided what it is for.
@@ -89,8 +91,8 @@ export function RequisitionQueue({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
-      if (view === 'action' && !r.needsDecision) return false;
-      if (view === 'wait' && r.needsDecision) return false;
+      if (showFilters && view === 'action' && !r.needsDecision) return false;
+      if (showFilters && view === 'wait' && r.needsDecision) return false;
       if (!q) return true;
       return (
         r.code.toLowerCase().includes(q) ||
@@ -98,7 +100,7 @@ export function RequisitionQueue({
         (r.justification ?? '').toLowerCase().includes(q)
       );
     });
-  }, [rows, view, query]);
+  }, [rows, view, query, showFilters]);
 
   const columns: Column<RequisitionQueueRow>[] = [
     {
@@ -214,13 +216,13 @@ export function RequisitionQueue({
         rowLabel={(r) => r.code}
         empty={
           <EmptyState
-            title={view === 'action' ? l.emptyNeedsAction : l.emptyAll}
-            body={view === 'action' ? l.emptyNeedsActionBody : l.emptyAllBody}
+            title={showFilters && view === 'action' ? l.emptyNeedsAction : l.emptyAll}
+            body={showFilters && view === 'action' ? l.emptyNeedsActionBody : l.emptyAllBody}
           />
         }
         renderActions={(r) => (
           <Link
-            href={`/admin/inventory/requisitions?open=${r.id}`}
+            href={`${requisitionsPath}?open=${r.id}`}
             // Prefetching off: one RSC request per row, each re-running the
             // requisitions query to prove a panel exists.
             prefetch={false}

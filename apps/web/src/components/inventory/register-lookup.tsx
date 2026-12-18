@@ -50,6 +50,11 @@ export function RegisterLookup({
 }) {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<RegisterHit[]>([]);
+  // The query the hits were fetched for. Results for an earlier query are not offered
+  // while the box says something else, even for the few hundred milliseconds before
+  // the next response arrives -- otherwise a click can fill the form with a product
+  // the user is no longer looking at.
+  const [hitsQuery, setHitsQuery] = useState('');
   const [state, setState] = useState<'idle' | 'searching' | 'done'>('idle');
   const [error, setError] = useState<string | null>(null);
   // Guards against a slow response for an old query overwriting the results for the one
@@ -58,20 +63,24 @@ export function RegisterLookup({
   // The search box itself, used to find the form it belongs to when filling fields.
   const searchRef = useRef<HTMLInputElement | null>(null);
 
-  // A one-character query matches a quarter of the register and tells the user nothing,
-  // so it is not searched. Derived rather than handled inside the effect: assigning state
-  // synchronously there cascades a render on every keystroke, and "the box is empty" is a
-  // fact about the current input, not something an effect should report back.
-  const tooShort = query.trim().length < 2;
+  // One letter starts a bounded prefix search. Numbers and punctuation on their own
+  // match a slice of the register and tell the user nothing, so they are not searched.
+  // Derived rather than handled inside the effect: assigning state synchronously there
+  // cascades a render on every keystroke, and "the box is empty" is a fact about the
+  // current input, not something an effect should report back.
+  const trimmedQuery = query.trim();
+  const searchable = /\p{L}/u.test(trimmedQuery);
 
   useEffect(() => {
+    // Bump before waiting for the debounce, so any response still in flight for the
+    // previous input is already obsolete the moment the box changes.
+    const id = ++requestId.current;
     const trimmed = query.trim();
-    if (trimmed.length < 2) return;
+    if (!searchable) return;
 
     // 300 ms. Long enough that typing "بروفين" does not fire six requests, short enough
     // that it still feels like typing rather than submitting.
     const timer = setTimeout(async () => {
-      const id = ++requestId.current;
       setState('searching');
       setError(null);
       try {
@@ -80,22 +89,23 @@ export function RegisterLookup({
         if (!res.ok) throw new Error(`search failed (${res.status})`);
         const body = (await res.json()) as { results: RegisterHit[] };
         setHits(body.results ?? []);
+        setHitsQuery(trimmed);
         setState('done');
       } catch (cause) {
         if (id !== requestId.current) return;
         setError(cause instanceof Error ? cause.message : 'search unavailable');
         setHits([]);
+        setHitsQuery(trimmed);
         setState('done');
       }
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, searchable]);
 
-  // Stale results must not survive a query that is too short to search -- otherwise
-  // deleting the box down to one character leaves yesterday's suggestions sitting there
-  // under a query they do not answer.
-  const visibleHits = tooShort ? [] : hits;
+  // Stale results must not survive a query they do not answer -- neither a response
+  // still in flight for old input nor the ones already on screen.
+  const visibleHits = !searchable || hitsQuery !== trimmedQuery ? [] : hits;
 
   /** Copy a suggestion into the form. Nothing is submitted. */
   function apply(hit: RegisterHit) {
@@ -119,7 +129,8 @@ export function RegisterLookup({
     set('nameEn', hit.nameEn);
     set('nameAr', hit.nameAr);
     set('genericNameEn', hit.generic);
-    if (hit.route) set('form', hit.route);
+    // The register's route (ORAL, TOPICAL) is not a dosage form, and `form` is an
+    // enum -- writing it here only produced a submit-time 22P02.
 
     // The register's price is Egyptian retail pharmacy price, and this form's `sellPrice`
     // is in the same currency -- so it is copied as-is rather than converted or guessed.
@@ -146,21 +157,27 @@ export function RegisterLookup({
         type="search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        // Inside the product form: Enter would implicitly submit it and save.
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault();
+        }}
         placeholder={labels.placeholder}
         autoComplete="off"
         className="mt-1 w-full rounded-lg border bg-transparent px-3 py-2 text-sm"
       />
 
-      {error && <p className="mt-2 text-xs text-[color:var(--color-warn)]">{error}</p>}
-      {!tooShort && state === 'searching' && (
+      {error && hitsQuery === trimmedQuery && (
+        <p className="mt-2 text-xs text-[color:var(--color-warn)]">{error}</p>
+      )}
+      {searchable && state === 'searching' && (
         <p className="mt-2 text-xs text-[color:var(--text-muted)]">{labels.searching}</p>
       )}
 
-      {!tooShort && state === 'done' && hits.length === 0 && !error && (
+      {searchable && state === 'done' && hitsQuery === trimmedQuery && hits.length === 0 && !error && (
         <p className="mt-2 text-xs text-[color:var(--text-muted)]">{labels.noResults}</p>
       )}
 
-      {!tooShort && hits.length > 0 && (
+      {visibleHits.length > 0 && (
         <>
           <ul className="mt-2 max-h-64 space-y-1 overflow-y-auto">
             {visibleHits.map((hit) => (

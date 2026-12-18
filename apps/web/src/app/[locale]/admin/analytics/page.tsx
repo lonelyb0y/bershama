@@ -7,7 +7,7 @@ import { formatMoney, formatQuantity, daysToExpiry } from '@/lib/format';
 import { Link } from '@/i18n/routing';
 import type { Locale } from '@/i18n/routing';
 import type { Database } from '@/lib/database.types';
-import { BarTrendChart } from '@/components/dashboard/charts';
+import { DeferredBarTrendChart } from '@/components/dashboard/deferred-bar-trend';
 
 type BalanceRow = Database['public']['Tables']['stock_balances']['Row'];
 type BatchRow = Database['public']['Tables']['batches']['Row'];
@@ -200,10 +200,13 @@ export default async function AnalyticsPage({
           </div>
 
           {/* Chart Container ── */}
-          <div className="relative w-full h-[280px] bg-[var(--surface)] rounded-2xl border border-[var(--border)] p-4 select-none">
-            <BarTrendChart
+          <div
+            data-testid="stock-value-chart-panel"
+            className="relative w-full h-[280px] bg-[var(--surface)] rounded-2xl border border-[var(--border)] p-4 select-none"
+          >
+            <DeferredBarTrendChart
               points={chartPoints}
-              ariaLabel={t('stockValue.title')}
+              ariaLabel={`${t('stockValue.title')}: ${t('stockValue.netDelta')}`}
             />
           </div>
 

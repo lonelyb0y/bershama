@@ -17,99 +17,118 @@
 #
 #   scripts/ci-fixture.sh seed      create the fixture, print its ids as JSON
 #   scripts/ci-fixture.sh teardown  remove the fixture and its accounts
+#   scripts/ci-fixture.sh check     validate all staging app/fixture credentials
 #
-#   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY must be set. The password is fixed and
-#   published in the job definition; it protects nothing, because these accounts exist
-#   only between the two calls below.
+#   STAGING_SUPABASE_URL and STAGING_SUPABASE_SERVICE_ROLE_KEY must be set.
+#   Seed also requires a per-run FIXTURE_PASSWORD, shared with the browser suite.
 set -euo pipefail
 
 readonly ADMIN_EMAIL='ci-admin@bershama.test'
 readonly PHARMACY_EMAIL='ci-pharmacy@bershama.test'
 readonly DRIVER_EMAIL='ci-driver@bershama.test'
-readonly FIXTURE_PASSWORD="${FIXTURE_PASSWORD:-Bershama#2026}"
+readonly FIXTURE_PASSWORD="${FIXTURE_PASSWORD:-}"
 
 log()  { printf '\033[1;34m==>\033[1m %s\n' "$*"; }
 die()  { printf '\033[1;31m::error::%s\033[0m\n' "$*" >&2; exit 1; }
 
 require_env() {
   local missing=0
-  for name in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY; do
+  for name in STAGING_SUPABASE_URL STAGING_SUPABASE_SERVICE_ROLE_KEY; do
     [ -n "${!name:-}" ] || { printf '::error::%s is not set.\n' "$name" >&2; missing=1; }
   done
   [ "$missing" -eq 0 ] || exit 1
+  [ "$STAGING_SUPABASE_URL" = 'https://hhtxotmbtviwapraesuc.supabase.co' ] \
+    || die "fixture writes require the approved staging URL"
 }
 
-# Create a confirmed account, or return the id of the existing one.
-#
-# Idempotent on purpose: a re-run after a crashed job must not fail on a user that is
-# already there, and must not leave a duplicate behind.
-ensure_user() {
-  local email="$1" body http_code id
-  # Create without -f so a 422 (already exists) does not abort; we fall through to lookup.
-  body="$(curl -sS -w "\n%{http_code}" -X POST "$SUPABASE_URL/auth/v1/admin/users" \
-    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "Content-Type: application/json" \
-    -d "{\"email\":\"$email\",\"password\":\"$FIXTURE_PASSWORD\",\"email_confirm\":true}")"
-  http_code="$(printf '%s' "$body" | tail -n1)"
-  body="$(printf '%s' "$body" | sed '$d')"
+# Never adopt an existing identity: its password is not this run's password.
+create_user() {
+  local email="$1" data
+  data="$(python3 -c 'import json,sys; print(json.dumps({"email":sys.argv[1],"password":sys.argv[2],"email_confirm":True}))' \
+    "$email" "$FIXTURE_PASSWORD")" || return 1
+  curl -fsS -X POST "$STAGING_SUPABASE_URL/auth/v1/admin/users" \
+    -H "apikey: $STAGING_SUPABASE_SERVICE_ROLE_KEY" \
+    -H "Authorization: Bearer $STAGING_SUPABASE_SERVICE_ROLE_KEY" \
+    -H "Content-Type: application/json" -d "$data" \
+    | python3 -c 'import json,sys; user_id=json.load(sys.stdin)["id"]; assert user_id; print(user_id)'
+}
 
-  if [ "$http_code" = "200" ] || [ "$http_code" = "201" ]; then
-    id="$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')"
-    [ -n "$id" ] || die "could not parse id for $email"
-    printf '%s' "$id"
-    return
-  fi
-
-  # 422 means the user already exists. Look it up rather than treating it as an error.
-  id="$(curl -fsS "$SUPABASE_URL/auth/v1/admin/users?page=1&per_page=200" \
-    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
-    | python3 -c "
+find_user() {
+  local email="$1" page=1 id
+  while :; do
+    id="$(curl -fsS "$STAGING_SUPABASE_URL/auth/v1/admin/users?page=$page&per_page=200" \
+      -H "apikey: $STAGING_SUPABASE_SERVICE_ROLE_KEY" \
+      -H "Authorization: Bearer $STAGING_SUPABASE_SERVICE_ROLE_KEY" \
+      | python3 -c "
 import json, sys
-target = sys.argv[1]
-for u in json.load(sys.stdin).get('users', []):
-    if (u.get('email') or '').lower() == target:
-        print(u['id']); break
-" "$email")" || die "$email does not exist and could not be created"
-  [ -n "$id" ] || die "$email does not exist and could not be created"
-
-  printf '%s' "$id"
+users = json.load(sys.stdin)['users']
+assert isinstance(users, list)
+for u in users:
+    if (u.get('email') or '').lower() == sys.argv[1]:
+        assert u['id']
+        print(u['id'])
+        break
+else:
+    if len(users) >= 200: print('next')
+" "$email")" || return 1
+    if [ "$id" != next ]; then
+      printf '%s' "$id"
+      return 0
+    fi
+    page=$((page + 1))
+  done
 }
 
 delete_users() {
   local email="$1" id
-  id="$(curl -fsS "$SUPABASE_URL/auth/v1/admin/users?page=1&per_page=200" \
-    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
-    | python3 -c "
-import json, sys
-target = sys.argv[1]
-for u in json.load(sys.stdin).get('users', []):
-    if (u.get('email') or '').lower() == target:
-        print(u['id']); break
-" "$email" || true)"
+  id="$(find_user "$email")" || { printf '::error::lookup failed for %s\n' "$email" >&2; return 1; }
   [ -n "$id" ] || return 0
-  curl -fsS -X DELETE "$SUPABASE_URL/auth/v1/admin/users/$id" \
-    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" >/dev/null || true
+  curl -fsS -X DELETE "$STAGING_SUPABASE_URL/auth/v1/admin/users/$id" \
+    -H "apikey: $STAGING_SUPABASE_SERVICE_ROLE_KEY" \
+    -H "Authorization: Bearer $STAGING_SUPABASE_SERVICE_ROLE_KEY" >/dev/null \
+    || { printf '::error::delete failed for %s\n' "$email" >&2; return 1; }
 }
 
 rpc() {
-  curl -fsS -X POST "$SUPABASE_URL/rest/v1/rpc/$1" \
-    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-    -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+  curl -fsS -X POST "$STAGING_SUPABASE_URL/rest/v1/rpc/$1" \
+    -H "apikey: $STAGING_SUPABASE_SERVICE_ROLE_KEY" \
+    -H "Authorization: Bearer $STAGING_SUPABASE_SERVICE_ROLE_KEY" \
     -H "Content-Type: application/json" \
     -d "${2:-{\}}"
 }
 
+cleanup_fixture() {
+  local failed=0 email
+  # Remove database dependencies first, but still try every account if that fails.
+  log "removing the fixture tenant"
+  rpc ci_teardown_fixture >/dev/null \
+    || { printf '::error::fixture database teardown failed\n' >&2; failed=1; }
+  log "removing the accounts"
+  for email in "$ADMIN_EMAIL" "$PHARMACY_EMAIL" "$DRIVER_EMAIL"; do
+    delete_users "$email" || failed=1
+  done
+  [ "$failed" -ne 0 ] || log "removed"
+  return "$failed"
+}
+
 case "${1:-}" in
+  check)
+    require_env
+    [ -n "${STAGING_SUPABASE_PUBLISHABLE_KEY:-}" ] || die "STAGING_SUPABASE_PUBLISHABLE_KEY is not set"
+    ;;
+
   seed)
     require_env
+    [ -n "$FIXTURE_PASSWORD" ] || die "FIXTURE_PASSWORD is not set"
+    # Recover a crashed run before creating identities with the new password.
+    cleanup_fixture || die "stale fixture cleanup failed; refusing to seed"
+    trap 'status=$?; if [ "$status" -ne 0 ]; then
+      if ! cleanup_fixture; then printf "::error::failed seed cleanup also failed\n" >&2; fi
+    fi; exit "$status"' EXIT
     log "creating accounts"
-    admin="$(ensure_user "$ADMIN_EMAIL")"
-    pharmacy="$(ensure_user "$PHARMACY_EMAIL")"
-    driver="$(ensure_user "$DRIVER_EMAIL")"
+    admin="$(create_user "$ADMIN_EMAIL")" || die "could not create $ADMIN_EMAIL"
+    pharmacy="$(create_user "$PHARMACY_EMAIL")" || die "could not create $PHARMACY_EMAIL"
+    driver="$(create_user "$DRIVER_EMAIL")" || die "could not create $DRIVER_EMAIL"
 
     log "seeding the fixture"
     response="$(rpc ci_seed_fixture \
@@ -127,19 +146,10 @@ case "${1:-}" in
 
   teardown)
     require_env
-    # The database half first, then the accounts: that order leaves a window where the
-    # accounts exist without a tenant, which is harmless — the reverse would leave a
-    # tenant whose profiles point at users that have gone.
-    log "removing the fixture tenant"
-    rpc ci_teardown_fixture >/dev/null 2>&1 || true
-    log "removing the accounts"
-    delete_users "$ADMIN_EMAIL"
-    delete_users "$PHARMACY_EMAIL"
-    delete_users "$DRIVER_EMAIL"
-    log "removed"
+    cleanup_fixture
     ;;
 
   *)
-    die "usage: scripts/ci-fixture.sh [seed|teardown]"
+    die "usage: scripts/ci-fixture.sh [seed|teardown|check]"
     ;;
 esac

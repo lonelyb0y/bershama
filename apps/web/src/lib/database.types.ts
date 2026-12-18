@@ -81,7 +81,7 @@ export type Database = {
         isOneToOne: true
         isSetofReturn: false
       } },
-      create_product: { Args: { p_atc_code?: string,p_brand?: string,p_eda_reg_no?: string,p_form?: string,p_generic_name_ar?: string,p_generic_name_en?: string,p_gtin?: string,p_is_cold_chain?: boolean,p_is_controlled?: boolean,p_name_ar: string,p_name_en: string,p_pack_size?: number,p_requires_prescription?: boolean,p_sell_price_minor?: number,p_shelf_life_months?: number,p_sku: string,p_strength?: string,p_strength_unit?: string,p_uom?: string }; Returns: Database["public"]['Tables']["products"]['Row']
+      create_product: { Args: { p_atc_code?: string,p_brand?: string,p_dosage_form_id?: string,p_eda_reg_no?: string,p_form?: string,p_generic_name_ar?: string,p_generic_name_en?: string,p_gtin?: string,p_is_cold_chain?: boolean,p_is_controlled?: boolean,p_name_ar: string,p_name_en: string,p_pack_size?: number,p_requires_prescription?: boolean,p_sell_price_minor?: number,p_shelf_life_months?: number,p_sku: string,p_strength?: string,p_strength_unit?: string,p_uom?: string }; Returns: Database["public"]['Tables']["products"]['Row']
                           SetofOptions: {
         from: "*"
         to: "products"
@@ -266,7 +266,7 @@ export type Database = {
         isOneToOne: true
         isSetofReturn: false
       } },
-      update_product: { Args: { p_atc_code?: string,p_brand?: string,p_eda_reg_no?: string,p_form?: string,p_generic_name_ar?: string,p_generic_name_en?: string,p_gtin?: string,p_id: string,p_is_active?: boolean,p_is_cold_chain?: boolean,p_is_controlled?: boolean,p_name_ar: string,p_name_en: string,p_pack_size?: number,p_requires_prescription?: boolean,p_sell_price_minor?: number,p_shelf_life_months?: number,p_sku: string,p_strength?: string,p_strength_unit?: string,p_uom?: string }; Returns: Database["public"]['Tables']["products"]['Row']
+      update_product: { Args: { p_atc_code?: string,p_brand?: string,p_dosage_form_id?: string,p_eda_reg_no?: string,p_form?: string,p_generic_name_ar?: string,p_generic_name_en?: string,p_gtin?: string,p_id: string,p_is_active?: boolean,p_is_cold_chain?: boolean,p_is_controlled?: boolean,p_name_ar: string,p_name_en: string,p_pack_size?: number,p_requires_prescription?: boolean,p_sell_price_minor?: number,p_shelf_life_months?: number,p_sku: string,p_strength?: string,p_strength_unit?: string,p_uom?: string }; Returns: Database["public"]['Tables']["products"]['Row']
                           SetofOptions: {
         from: "*"
         to: "products"
@@ -499,6 +499,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },dosage_forms: {
+                  Row: {
+                    code: string,created_at: string,id: string,is_active: boolean,name_ar: string,name_en: string,tenant_id: string,updated_at: string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    code: string,created_at?: string,id?: string,is_active?: boolean,name_ar: string,name_en: string,tenant_id: string,updated_at?: string
+                  }
+                  Update: {
+                    code?: string,created_at?: string,id?: string,is_active?: boolean,name_ar?: string,name_en?: string,tenant_id?: string,updated_at?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "dosage_forms_tenant_id_fkey"
+      columns: ["tenant_id"]
+isOneToOne: false
+      referencedRelation: "tenants"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },facilities: {
                   Row: {
                     address: string | null,city: string | null,code: string,created_at: string,governorate: string | null,id: string,is_active: boolean,kind: "WAREHOUSE"|"PHARMACY"|"HOSPITAL"|"CLINIC",latitude: number | null,license_no: string | null,longitude: number | null,name_ar: string,name_en: string,phone: string | null,tenant_id: string,updated_at: string
@@ -573,14 +593,14 @@ isOneToOne: true
                   ]
                 },products: {
                   Row: {
-                    atc_code: string | null,brand: string | null,created_at: string,drug_class: string | null,eda_reg_no: string | null,form: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",generic_name_ar: string | null,generic_name_en: string | null,gtin: string | null,id: string,is_active: boolean,is_cold_chain: boolean,is_controlled: boolean,is_serialised: boolean,manufacturer: string | null,name_ar: string,name_en: string,pack_size: number,requires_prescription: boolean,sell_price_minor: number,shelf_life_months: number,sku: string,source: string | null,strength: string,strength_unit: "mg"|"g"|"mcg"|"ml"|"IU"|"%"|"units" | null,tenant_id: string,uom: "BOX"|"STRIP"|"BOTTLE"|"TUBE"|"VIAL"|"SACHET"|"KIT",updated_at: string
+                    atc_code: string | null,brand: string | null,created_at: string,dosage_form_id: string | null,drug_class: string | null,eda_reg_no: string | null,form: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",generic_name_ar: string | null,generic_name_en: string | null,gtin: string | null,id: string,is_active: boolean,is_cold_chain: boolean,is_controlled: boolean,is_serialised: boolean,manufacturer: string | null,name_ar: string,name_en: string,pack_size: number,requires_prescription: boolean,sell_price_minor: number,shelf_life_months: number,sku: string,source: string | null,strength: string,strength_unit: "mg"|"g"|"mcg"|"ml"|"IU"|"%"|"units" | null,tenant_id: string,uom: "BOX"|"STRIP"|"BOTTLE"|"TUBE"|"VIAL"|"SACHET"|"KIT",updated_at: string
                   }
                   ComputedFields: never
                   Insert: {
-                    atc_code?: string | null,brand?: string | null,created_at?: string,drug_class?: string | null,eda_reg_no?: string | null,form: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",generic_name_ar?: string | null,generic_name_en?: string | null,gtin?: string | null,id?: string,is_active?: boolean,is_cold_chain?: boolean,is_controlled?: boolean,is_serialised?: boolean,manufacturer?: string | null,name_ar: string,name_en: string,pack_size?: number,requires_prescription?: boolean,sell_price_minor?: number,shelf_life_months?: number,sku: string,source?: string | null,strength: string,strength_unit?: "mg"|"g"|"mcg"|"ml"|"IU"|"%"|"units" | null,tenant_id: string,uom?: "BOX"|"STRIP"|"BOTTLE"|"TUBE"|"VIAL"|"SACHET"|"KIT",updated_at?: string
+                    atc_code?: string | null,brand?: string | null,created_at?: string,dosage_form_id?: string | null,drug_class?: string | null,eda_reg_no?: string | null,form: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",generic_name_ar?: string | null,generic_name_en?: string | null,gtin?: string | null,id?: string,is_active?: boolean,is_cold_chain?: boolean,is_controlled?: boolean,is_serialised?: boolean,manufacturer?: string | null,name_ar: string,name_en: string,pack_size?: number,requires_prescription?: boolean,sell_price_minor?: number,shelf_life_months?: number,sku: string,source?: string | null,strength: string,strength_unit?: "mg"|"g"|"mcg"|"ml"|"IU"|"%"|"units" | null,tenant_id: string,uom?: "BOX"|"STRIP"|"BOTTLE"|"TUBE"|"VIAL"|"SACHET"|"KIT",updated_at?: string
                   }
                   Update: {
-                    atc_code?: string | null,brand?: string | null,created_at?: string,drug_class?: string | null,eda_reg_no?: string | null,form?: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",generic_name_ar?: string | null,generic_name_en?: string | null,gtin?: string | null,id?: string,is_active?: boolean,is_cold_chain?: boolean,is_controlled?: boolean,is_serialised?: boolean,manufacturer?: string | null,name_ar?: string,name_en?: string,pack_size?: number,requires_prescription?: boolean,sell_price_minor?: number,shelf_life_months?: number,sku?: string,source?: string | null,strength?: string,strength_unit?: "mg"|"g"|"mcg"|"ml"|"IU"|"%"|"units" | null,tenant_id?: string,uom?: "BOX"|"STRIP"|"BOTTLE"|"TUBE"|"VIAL"|"SACHET"|"KIT",updated_at?: string
+                    atc_code?: string | null,brand?: string | null,created_at?: string,dosage_form_id?: string | null,drug_class?: string | null,eda_reg_no?: string | null,form?: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",generic_name_ar?: string | null,generic_name_en?: string | null,gtin?: string | null,id?: string,is_active?: boolean,is_cold_chain?: boolean,is_controlled?: boolean,is_serialised?: boolean,manufacturer?: string | null,name_ar?: string,name_en?: string,pack_size?: number,requires_prescription?: boolean,sell_price_minor?: number,shelf_life_months?: number,sku?: string,source?: string | null,strength?: string,strength_unit?: "mg"|"g"|"mcg"|"ml"|"IU"|"%"|"units" | null,tenant_id?: string,uom?: "BOX"|"STRIP"|"BOTTLE"|"TUBE"|"VIAL"|"SACHET"|"KIT",updated_at?: string
                   }
                   Relationships: [
                     {
@@ -589,6 +609,12 @@ isOneToOne: true
 isOneToOne: false
       referencedRelation: "tenants"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "products_dosage_form_fk"
+      columns: ["tenant_id", "dosage_form_id"]
+isOneToOne: false
+      referencedRelation: "dosage_forms"
+      referencedColumns: ["tenant_id", "id"]
     }
                   ]
                 },profiles: {
@@ -1367,6 +1393,7 @@ updated_at: string
               atc_code: string | null,
 brand: string | null,
 created_at: string,
+dosage_form_id: string | null,
 drug_class: string | null,
 eda_reg_no: string | null,
 form: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",
@@ -1827,6 +1854,7 @@ updated_at: string
               atc_code: string | null,
 brand: string | null,
 created_at: string,
+dosage_form_id: string | null,
 drug_class: string | null,
 eda_reg_no: string | null,
 form: "TABLET"|"CAPSULE"|"SYRUP"|"SUSPENSION"|"INJECTION"|"VIAL"|"SACHET"|"CREAM"|"OINTMENT"|"SUPPOSITORY"|"DROPS"|"INHALER"|"PATCH"|"UNSPECIFIED",

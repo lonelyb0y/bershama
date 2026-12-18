@@ -35,6 +35,7 @@ values
 -- caller is established here, before the first row that carries a tenant_id, and switched
 -- per assertion afterwards.
 set local request.jwt.claim.sub = '44444444-0000-4000-8000-000000000001';
+set local request.jwt.claims = '{"sub":"44444444-0000-4000-8000-000000000001","aal":"aal2"}';
 
 insert into public.tenants (id, slug, name_en, country_code, currency_code)
 values ('22222222-0000-4000-8000-000000000001', 'live-test-co', 'Live Test Co', 'EG', 'EGP')
@@ -188,6 +189,7 @@ update public.trips set status = 'PLANNED'
 -- never reached. A test that exercises the wrong guard still fails, which is the dangerous
 -- kind of failure: it looks like coverage and is not.
 set local request.jwt.claim.sub = '44444444-0000-4000-8000-000000000002';
+set local request.jwt.claims = '{"sub":"44444444-0000-4000-8000-000000000002","aal":"aal1"}';
 
 select throws_ok(
   $$select api.report_position('55555555-0000-4000-8000-000000000002', 30.0, 31.0)$$,
@@ -208,6 +210,7 @@ select throws_ok(
 -- manager, and reset_demo_run() accepts either.
 
 set local request.jwt.claim.sub = '11111111-0000-4000-8000-000000000101';
+set local request.jwt.claims = '{"sub":"11111111-0000-4000-8000-000000000101","aal":"aal2"}';
 
 insert into public.live_positions (tenant_id, trip_id, latitude, longitude, recorded_at)
 select t.tenant_id, t.id, 30.5, 31.5, now() - interval '90 minutes'

@@ -144,6 +144,7 @@ select results_eq(
 -- ── an admin cannot write into another tenant either ────────────────────────
 
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 
 select results_eq(
   $$select count(*)::text from public.profiles$$,
@@ -212,6 +213,7 @@ select results_eq(
 
 set role authenticated;
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 
 -- ── audit log is append-only ────────────────────────────────────────────────
 -- Back to the owner role for this section. The suites run as `authenticated` in
@@ -255,20 +257,21 @@ set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 
 select results_eq(
-  $$select full_name from public.profiles where id = (select auth.uid())$$,
-  array['Admin A Renamed'],
+  $$select full_name::text from public.profiles where id = (select auth.uid())$$,
+  array['Admin A Renamed']::text[],
   'a TENANT_ADMIN at aal1 can still read their own profile'
 );
 
-select lives_ok(
+select throws_ok(
   $$update public.profiles set full_name = 'Sneaky'
     where id = (select auth.uid())$$,
-  'the aal1 update executes without error (the restrictive policy filters the row)'
+  '42501', null,
+  'the aal1 update is refused before mutation'
 );
 
 select results_eq(
-  $$select full_name from public.profiles where id = (select auth.uid())$$,
-  array['Admin A Renamed'],
+  $$select full_name::text from public.profiles where id = (select auth.uid())$$,
+  array['Admin A Renamed']::text[],
   'the blocked update left the profile unchanged'
 );
 

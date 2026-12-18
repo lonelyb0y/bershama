@@ -58,12 +58,13 @@ export function BarTrendChart({
   if (points.length === 0) return null;
 
   return (
-    <figure aria-label={ariaLabel} data-testid="bar-trend-chart" className="m-0">
+    <figure aria-label={ariaLabel} data-testid="bar-trend-chart" className="m-0 flex h-full flex-col">
       <BarChart
         data={points as unknown as Record<string, unknown>[]}
         xDataKey="label"
         margin={{ top: 12, right: 8, bottom: 8, left: 8 }}
         aspectRatio="2 / 1"
+        className="min-h-0 flex-1"
       >
         <Bar
           dataKey="value"

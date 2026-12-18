@@ -25,9 +25,9 @@
  * 2. Strips the definite article from every token, on both sides.
  * 3. Matches **token by token**, so "بروفين 500" finds the 500mg pack and a query that is
  *    a substring of a longer word does not score as highly as a real word.
- * 4. Falls back to single-edit fuzzy matching, which is what catches the typos and
- *    transliteration drift (`أوجمنتين` vs `أوجمينتين`, `بنادول` vs `بانادول`) that
- *    substring matching cannot see at all.
+ * 4. Falls back to fuzzy matching ranked by edit distance (adjacent swaps count as one
+ *    edit), which is what catches the typos and transliteration drift (`أوجمنتين` vs
+ *    `أوجمينتين`, `بنادول` vs `بانادول`) that substring matching cannot see at all.
  *
  * ── an index, because the fuzzy fallback has to be cheap ──────────────────────────
  *
@@ -68,6 +68,21 @@ const FIELD_WEIGHT: Record<Field, number> = { ar: 1.15, en: 1, generic: 1.6 };
 /** Tokens shorter than this are dropped: "5", "و", "2" match half the register. */
 const MIN_TOKEN = 3;
 
+/** A strength or pack size: matched exactly, never approximated. */
+function isNumeric(token: string): boolean {
+  return /^\d+$/.test(token);
+}
+
+/**
+ * Index tokens: words of three characters, and numbers of at least two digits.
+ *
+ * The two-digit case is pack size. `PANADOL 500 MG 24` and `... 48` differ only in
+ * that number, so dropping it made the two packs indistinguishable.
+ */
+function indexable(token: string): boolean {
+  return token.length >= MIN_TOKEN || (isNumeric(token) && token.length >= 2);
+}
+
 /**
  * Fold spelling variants that carry no meaning for identity.
  *
@@ -99,10 +114,9 @@ export function fold(value: string): string {
  * the result to still be a usable search term.
  */
 export function stripArticle(token: string): string {
-  if (token.length <= MIN_TOKEN + 1) return token;
-  if (!token.startsWith('ال')) return token;
-  const stripped = token.slice(2);
-  return stripped.length >= MIN_TOKEN ? stripped : token;
+  if (token.length <= MIN_TOKEN + 1 || !token.startsWith('ال')) return token;
+  // Enough survives by the guard above, so no second length check is needed.
+  return token.slice(2);
 }
 
 /** Split folded text into searchable tokens. */
@@ -110,7 +124,21 @@ export function tokenize(value: string): string[] {
   return fold(value)
     .split(' ')
     .map(stripArticle)
-    .filter((t) => t.length >= MIN_TOKEN);
+    .filter(indexable);
+}
+
+/**
+ * Split a query into searchable tokens.
+ *
+ * One letter is enough to start a prefix search -- the first keystroke of every
+ * search used to return nothing -- but a lone digit is not, because "5" would list a
+ * slice of the register. Numbers of two digits survive so they can filter a word query.
+ */
+export function tokenizeQuery(value: string): string[] {
+  return fold(value)
+    .split(' ')
+    .map(stripArticle)
+    .filter((t) => (isNumeric(t) ? t.length >= 2 : /\p{L}/u.test(t)));
 }
 
 /**
@@ -180,38 +208,91 @@ export interface SearchHit {
   score: number;
 }
 
-/** Levenshtein, bailing out as soon as the distance exceeds `limit`. */
-function withinDistance(a: string, b: string, limit: number): boolean {
-  if (a === b) return true;
-  if (Math.abs(a.length - b.length) > limit) return false;
-
-  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    const current = [i];
-    let rowBest = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      const value = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost);
-      current.push(value);
-      if (value < rowBest) rowBest = value;
+/**
+ * True when `a` and `b` differ by exactly one insertion, deletion, substitution or
+ * adjacent swap.
+ *
+ * This is the common case for a typo and it is linear with no allocation, which keeps
+ * one-edit fuzzy search as cheap as the prefix path.
+ */
+function oneEditApart(a: string, b: string): boolean {
+  if (a.length === b.length) {
+    let first = -1;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] === b[i]) continue;
+      if (first !== -1) {
+        // A second mismatch is only allowed as the other half of a swap.
+        return (
+          first === i - 1 &&
+          a[first] === b[i] &&
+          a[i] === b[first] &&
+          a.slice(i + 1) === b.slice(i + 1)
+        );
+      }
+      first = i;
     }
-    // Every cell in this row already exceeds the limit, so no later row can recover.
-    if (rowBest > limit) return false;
-    previous = current;
+    return first !== -1;
   }
-  return previous[b.length] <= limit;
+  if (Math.abs(a.length - b.length) !== 1) return false;
+  const short = a.length < b.length ? a : b;
+  const long = a.length < b.length ? b : a;
+  let i = 0;
+  while (i < short.length && short[i] === long[i]) i += 1;
+  for (; i < short.length; i += 1) if (short[i] !== long[i + 1]) return false;
+  return true;
 }
 
 /**
- * Tokens within `limit` edits of `token`, restricted to a sensible length band so the
- * comparison set stays small. Without the band this is O(unique tokens) with a full
- * distance computation for each, on every keystroke of a typo.
+ * Optimal-string-alignment distance, or `limit + 1` once the pair is further apart
+ * than that.
+ *
+ * A swapped pair counts as one edit. That is the commonest typo in both scripts --
+ * `بورفين` for `بروفين` -- and plain Levenshtein scores it as two, so it was never
+ * found. No early abort on a row minimum: a transposition reads a row two back, so a
+ * cut-off row is not proof the answer is out of range.
  */
-function fuzzyTokens(index: RegisterIndex, token: string, limit: number): string[] {
-  const found: string[] = [];
+function boundedDistance(a: string, b: string, limit: number): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  if (limit === 1) return oneEditApart(a, b) ? 1 : limit + 1;
+
+  let twoBack: number[] | null = null;
+  const width = b.length + 1;
+  let previous = new Array<number>(width);
+  for (let j = 0; j < width; j += 1) previous[j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = new Array<number>(width);
+    current[0] = i;
+    for (let j = 1; j < width; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let value = Math.min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost);
+      if (twoBack && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        value = Math.min(value, twoBack[j - 2] + 1);
+      }
+      current[j] = value;
+    }
+    twoBack = previous;
+    previous = current;
+  }
+  return previous[b.length] <= limit ? previous[b.length] : limit + 1;
+}
+
+/**
+ * Tokens within `limit` edits of `token`, with the distance that got them there,
+ * restricted to a sensible length band so the comparison set stays small. Without the
+ * band this is O(unique tokens) with a full distance computation for each, on every
+ * keystroke of a typo.
+ */
+function fuzzyTokens(
+  index: RegisterIndex,
+  token: string,
+  limit: number,
+): Array<{ key: string; distance: number }> {
+  const found: Array<{ key: string; distance: number }> = [];
   for (const key of index.keys) {
     if (Math.abs(key.length - token.length) > limit) continue;
-    if (withinDistance(token, key, limit)) found.push(key);
+    const distance = boundedDistance(token, key, limit);
+    if (distance <= limit) found.push({ key, distance });
   }
   return found;
 }
@@ -230,13 +311,28 @@ function distanceFor(token: string): number {
 
 /** Tokens starting with `prefix`, from the sorted key list. */
 function prefixTokens(index: RegisterIndex, prefix: string): string[] {
+  // Binary search to the first candidate, so an Arabic one-letter query does not walk
+  // every Latin key before reaching its own alphabet.
+  let low = 0;
+  let high = index.keys.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (index.keys[mid] < prefix) low = mid + 1;
+    else high = mid;
+  }
   const out: string[] = [];
-  for (const key of index.keys) {
-    if (key.startsWith(prefix)) out.push(key);
-    // Sorted, so once a key stops matching, every later one does too.
-    else if (out.length > 0) break;
+  for (let i = low; i < index.keys.length && index.keys[i].startsWith(prefix); i += 1) {
+    out.push(index.keys[i]);
   }
   return out;
+}
+
+/** A prefix hit is a deliberate abbreviation, worth slightly less than an exact word. */
+const PREFIX_WEIGHT = 0.9;
+
+/** A fuzzy hit is a suggestion; the closer the typo, the stronger the claim. */
+function fuzzyWeight(distance: number): number {
+  return distance === 1 ? 0.5 : 0.3;
 }
 
 export function search(
@@ -244,46 +340,65 @@ export function search(
   query: string,
   { limit = 20 }: SearchOptions = {},
 ): SearchHit[] {
-  const tokens = tokenize(query);
-  if (tokens.length === 0) return [];
+  // Deduped: repeating a token used to repeat its whole prefix expansion, and the
+  // expansion is linear in the register rather than bounded by `limit`.
+  const tokens = [...new Set(tokenizeQuery(query))];
+  // Numbers narrow a word query; on their own they match a slice of the register and
+  // tell the user nothing.
+  if (!tokens.some((t) => /\p{L}/u.test(t))) return [];
 
-  const scored = new Map<number, number>();
-  // Row index -> how many of the query's tokens it matched, exactly or fuzzily.
+  // Row index -> token -> best weight. Keyed by token so an exact match and a prefix
+  // match for the same query token cannot add up: the row keeps the stronger claim.
+  const contributions = new Map<number, Map<string, number>>();
   // Token -> the row indices it matched, so coverage is computed from the *best*
   // interpretation of each token rather than counting a token twice if it matched
   // both by prefix and fuzzily.
   const perToken = new Map<string, Set<number>>();
 
   const add = (token: string, rowIndex: number, weight: number) => {
-    scored.set(rowIndex, (scored.get(rowIndex) ?? 0) + weight);
-    const set = perToken.get(token);
-    if (set) set.add(rowIndex);
-    else perToken.set(token, new Set([rowIndex]));
+    let byToken = contributions.get(rowIndex);
+    if (!byToken) {
+      byToken = new Map();
+      contributions.set(rowIndex, byToken);
+    }
+    const previous = byToken.get(token) ?? 0;
+    if (weight > previous) byToken.set(token, weight);
+    let set = perToken.get(token);
+    if (!set) {
+      set = new Set();
+      perToken.set(token, set);
+    }
+    set.add(rowIndex);
   };
 
   const accumulate = (token: string, fuzzy: boolean) => {
     const direct = index.buckets.get(token);
     if (direct) {
       for (const [rowIndex, weight] of direct) add(token, rowIndex, weight);
-      return;
     }
 
-    // Prefix expansion, then fuzzy. Prefix first because "panad" is a deliberate
-    // abbreviation and deserves full weight, while "pnadol" is a typo and should not.
+    // A strength or pack number is a filter, not a word: exact or nothing.
+    if (isNumeric(token)) return;
+
+    // Prefix expansion still runs when the exact token exists. "اموكس" is both a
+    // product and the stem of longer names; returning early hid the longer ones. The
+    // exact row keeps full weight, so prefixes never displace it.
     for (const key of prefixTokens(index, token)) {
+      if (key === token) continue;
       const bucket = index.buckets.get(key);
       if (!bucket) continue;
-      for (const [rowIndex, weight] of bucket) add(token, rowIndex, weight * 0.9);
+      for (const [rowIndex, weight] of bucket) add(token, rowIndex, weight * PREFIX_WEIGHT);
     }
     if (perToken.get(token)?.size) return;
 
-    if (!fuzzy) return;
-    for (const key of fuzzyTokens(index, token, distanceFor(token))) {
+    // One and two letters are suggestions from a prefix, never fuzzy matches.
+    if (!fuzzy || token.length < MIN_TOKEN) return;
+    for (const { key, distance } of fuzzyTokens(index, token, distanceFor(token))) {
       const bucket = index.buckets.get(key);
       if (!bucket) continue;
-      // Halved: a fuzzy hit is a suggestion, not an answer, and must never outrank a
-      // real match on another token.
-      for (const [rowIndex, weight] of bucket) add(token, rowIndex, weight * 0.5);
+      for (const [rowIndex, weight] of bucket) {
+        add(token, rowIndex, weight * fuzzyWeight(distance));
+      }
     }
   };
 
@@ -295,7 +410,9 @@ export function search(
   // Coverage: a row matching every query token beats one matching some of them, which is
   // what separates "بروفين 400" the pack from "بروفين" in general.
   const hits: SearchHit[] = [];
-  for (const [rowIndex, raw] of scored) {
+  for (const [rowIndex, byToken] of contributions) {
+    let raw = 0;
+    for (const weight of byToken.values()) raw += weight;
     let matched = 0;
     for (const set of perToken.values()) if (set.has(rowIndex)) matched += 1;
     hits.push({ row: index.rows[rowIndex], score: raw * (matched / tokens.length) });

@@ -113,6 +113,9 @@ select is_empty(
     and has_table_privilege('authenticated', c.oid, 'insert')
       and c.relname <> all (array[
         'facilities', 'storage_locations', 'products',
+        -- A dosage form is tenant catalogue data: the insert policy confines it
+        -- to warehouse-capable roles, and the tenant trigger fills tenant_id.
+        'dosage_forms',
         -- M3. A requisition is raised by writing the table directly, and RLS is
         -- the right mechanism for it: the insert policy restricts the caller to
         -- the distributor-side roles, and the tenant trigger overwrites
@@ -525,22 +528,8 @@ select is_empty(
     -- The positive half, so the test above cannot be satisfied by revoking
     -- everything from everyone.
     --
-    -- Every function in `api` is the authenticated surface -- there is no longer an
-    -- exception. `api.reset_demo_run` used to be one: it un-delivers a stop, so it was
-    -- granted to `service_role` alone and named here so a second such function could
-    -- not be added quietly.
-    --
-    -- 0060 changed that. The demo trip was seeded with a `run_date` that was "today"
-    -- on the day it was written and a past date ever after, so the driver tests lost
-    -- the undelivered stop they act on and the dashboard reported an empty day that
-    -- looked like a bug. Re-arming needs to be reachable by a signed-in warehouse
-    -- manager, or the browser suite has to hold a service-role key in CI and write to
-    -- the hosted database from a pull request.
-    --
-    -- The grant is safe because the function's tenant is a constant in its body and
-    -- the trip is matched by that tenant plus a note; there is no argument to widen
-    -- either. The privilege is "reset the demo run", not "reset any run". What has to
-    -- hold instead is the role gate, so that is asserted directly below.
+    -- Machine-only claim-rewriting/fixture functions are deliberately excluded.
+    -- mfa_mutations.test.sql checks that clients cannot execute those exceptions.
     with api_grants as (
       select authenticated_can_execute, total
       from (
@@ -552,12 +541,16 @@ select is_empty(
       from pg_proc p
       join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'api'
+        and p.proname not in (
+          'ci_seed_fixture', 'ci_teardown_fixture', 'ci_run_alert_scan',
+          'run_alert_scan_for_tenant'
+        )
       ) counted
     )
     select is(
       (select authenticated_can_execute from api_grants),
       (select total from api_grants),
-      'authenticated can EXECUTE every api function'
+      'authenticated can EXECUTE every non-maintenance api function'
     );
 
     -- Which means the interesting question is no longer "is it granted" but "what

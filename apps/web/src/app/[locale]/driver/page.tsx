@@ -286,7 +286,10 @@ export default async function DriverPage({
           />
         </section>
 
-        {trip && <LivePositionReporter tripId={trip.id} enabled={true} />}
+        {/* Only an in-progress run reports position: before the start there is
+            nothing to track, and a geolocation prompt on a planned trip is the
+            kind people dismiss permanently. */}
+        {trip && <LivePositionReporter tripId={trip.id} enabled={trip.status === 'IN_TRANSIT'} />}
         <ServiceWorkerRegistration />
       </section>
     </div>

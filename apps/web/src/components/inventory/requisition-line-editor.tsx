@@ -89,6 +89,8 @@ export function RequisitionLineEditor({
     errorSummary: string;
     lineAdded: string;
     lineRemoved: string;
+    errorForm: string;
+    errorMfaRequired: string;
   };
 }) {
   const [state, formAction, pending] = useActionState<RequisitionActionResult, FormData>(
@@ -111,7 +113,14 @@ export function RequisitionLineEditor({
    * the last server result, and using the effect only for the one thing that is
    * genuinely a side effect -- moving focus -- removes both problems.
    */
-  const serverErrors = state.ok ? [] : state.errors.map((e) => e.field);
+  const isFieldError = (field: string) =>
+    field === 'product' || field === 'qty' || field === 'duplicate';
+  const serverErrors = state.ok
+    ? []
+    : state.errors.map((e) => e.field).filter(isFieldError);
+  const formError = state.ok
+    ? null
+    : state.errors.find((e) => !isFieldError(e.field)) ?? null;
   const lineErrors = serverErrors.length > 0 ? serverErrors : localErrors;
 
   /*
@@ -193,6 +202,12 @@ export function RequisitionLineEditor({
 
   return (
     <div className="space-y-3">
+      {formError && (
+        <p role="alert" className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-sm text-red-600">
+          {state.code === 'mfaRequired' ? l.errorMfaRequired : l.errorForm}
+        </p>
+      )}
+
       {lineErrors.length > 0 && (
         <div
           ref={summaryRef}

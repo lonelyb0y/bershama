@@ -44,6 +44,7 @@ values ('44444444-0000-4000-8000-000000000001', '44444444-0000-4000-8000-0000000
 -- beginning `select <fn>(` as a pgTAP assertion, and set_config is not one, so
 -- the setup statement was reported as a portability failure.
 set local request.jwt.claim.sub = '44444444-0000-4000-8000-000000000001';
+set local request.jwt.claims = '{"sub":"44444444-0000-4000-8000-000000000001","aal":"aal2"}';
 
 set role authenticated;
 

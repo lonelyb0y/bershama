@@ -191,6 +191,8 @@ export interface Product {
   genericNameAr: string | null;
   brand: string | null;
   form: string;
+  /** The tenant-defined dosage form, when one was chosen; `form` stays the legacy enum. */
+  dosageFormId: string | null;
   strength: string;
   /** mg, mcg, IU... null when the product is unstrengthened. */
   strengthUnit: string | null;

@@ -315,6 +315,20 @@ do $$
 declare
   v_manager uuid;
 begin
+  -- Idempotency guard: this block posts fixed demo receipts with no natural
+  -- unique key on stock_ledger, so a replay would double them. If the first
+  -- seeded batch already has a receipt for the demo tenant, the whole block
+  -- has already run.
+  if exists (
+    select 1
+    from public.stock_ledger
+    where tenant_id = '11111111-0000-4000-8000-000000000001'
+      and batch_id  = '11111111-0000-4000-8000-000000000501'
+      and txn_type  = 'RECEIPT'
+  ) then
+    return;
+  end if;
+
   select p.id into v_manager
   from public.profiles p join auth.users u on u.id = p.id
   where u.email = 'admin@demo.local';
@@ -325,6 +339,8 @@ begin
   end if;
 
   perform set_config('request.jwt.claim.sub', v_manager::text, true);
+  -- Offline seed fixture only: use the assurance required by the real write boundary.
+  perform set_config('request.jwt.claims', json_build_object('sub', v_manager, 'aal', 'aal2')::text, true);
 
   -- Released lots into their working locations.
   perform api.receive_stock(
@@ -385,6 +401,7 @@ begin
   -- Same reason as the stock fixtures above: the wrappers check the caller's role
   -- through profiles, so the session has to look signed in.
   perform set_config('request.jwt.claim.sub', v_manager::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', v_manager, 'aal', 'aal2')::text, true);
 
   if not exists (select 1 from public.vehicles where code = 'VAN-1') then
     perform api.create_vehicle('VAN-1', 'Refrigerated delivery van', 'ABC 1234');
@@ -411,6 +428,7 @@ begin
     where trip_id = v_trip.id and sequence = 1 and status = 'PENDING'
   ) then
     perform set_config('request.jwt.claim.sub', v_driver::text, true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_driver, 'aal', 'aal1')::text, true);
     perform api.start_trip(v_trip.id);
     perform api.arrive_at_stop(
       (select id from public.delivery_stops where trip_id = v_trip.id and sequence = 1),
