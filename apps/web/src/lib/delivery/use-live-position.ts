@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { getSupabaseApiClient } from '@/lib/supabase/client';
 
@@ -51,7 +51,6 @@ export function useLivePosition({
 }) {
   const [state, setState] = useState<LivePositionState>('idle');
   const [lastSentAt, setLastSentAt] = useState<string | null>(null);
-  const watchIdRef = useRef<number | null>(null);
 
   // Derived rather than assigned. Calling setState synchronously inside an effect
   // cascades a render on every mount, and the two states knowable before any effect runs --
@@ -81,13 +80,19 @@ export function useLivePosition({
           p_longitude: longitude,
           p_recorded_at: recordedAt,
         })
-        .then(({ error }: { error: { message: string } | null }) => {
-          // A refusal here is not worth surfacing to a driver mid-run: the run does not
-          // depend on it, and an error banner about a map marker is noise on a screen
-          // somebody is reading at a traffic light. It is logged so it is diagnosable.
-          if (error) console.warn('[live-position] not reported:', error.message);
-          else if (!cancelled) setLastSentAt(recordedAt);
-        });
+        .then(
+          ({ error }: { error: { message: string } | null }) => {
+            // A refusal here is not worth surfacing to a driver mid-run: the run does not
+            // depend on it, and an error banner about a map marker is noise on a screen
+            // somebody is reading at a traffic light. It is logged so it is diagnosable.
+            if (error) console.warn('[live-position] not reported:', error.message);
+            else if (!cancelled) setLastSentAt(recordedAt);
+          },
+          (failure: unknown) => {
+            // Offline is the normal case on a delivery run, not an exception.
+            console.warn('[live-position] not reported:', failure);
+          },
+        );
     };
 
     const poll = () => {
@@ -103,7 +108,11 @@ export function useLivePosition({
           // PERMISSION_DENIED is permanent-ish and worth remembering so the UI can stop
           // asking. POSITION_UNAVAILABLE is transient -- indoors, a cold GPS -- and is not
           // the same thing at all, so it deliberately does not latch.
-          setState(error.code === error.PERMISSION_DENIED ? 'denied' : 'watching');
+          setState((current) =>
+            current === 'denied' || error.code === error.PERMISSION_DENIED
+              ? 'denied'
+              : 'watching',
+          );
         },
         { enableHighAccuracy: true, timeout: 15_000, maximumAge: intervalMs },
       );
@@ -115,10 +124,6 @@ export function useLivePosition({
     return () => {
       cancelled = true;
       clearInterval(timer);
-      if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-        watchIdRef.current = null;
-      }
     };
   }, [tripId, active, supported, intervalMs]);
 

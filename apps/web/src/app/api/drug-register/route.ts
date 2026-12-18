@@ -87,12 +87,16 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
-  const query = (url.searchParams.get('q') ?? '').trim();
-  const limit = Math.min(Number(url.searchParams.get('limit') ?? 20) || 20, 50);
+  // A search box, not a document: 100 characters is past any drug name and keeps
+  // a many-token query from doing register-sized work per token.
+  const query = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
+  const requested = Math.floor(Number(url.searchParams.get('limit') ?? 20));
+  const limit = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 50) : 20;
 
-  if (query.length < 2) {
-    // One character matches a quarter of the register and tells the user nothing.
-    return NextResponse.json({ results: [], total: 0 });
+  // One letter starts the bounded prefix search in the matcher. Numbers and
+  // punctuation on their own would list an arbitrary slice of the register.
+  if (!/\p{L}/u.test(query)) {
+    return NextResponse.json({ results: [] });
   }
 
   try {
@@ -102,7 +106,6 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         results: hits.map((hit) => hit.row),
-        total: hits.length,
         // Stated where the suggestion came from, because a name copied out of an unofficial
         // compilation is not the same claim as one from the authority.
         provenance:
@@ -112,9 +115,7 @@ export async function GET(request: Request) {
     );
   } catch (error) {
     console.error('[drug-register] search failed', error);
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'search unavailable' },
-      { status: 500 },
-    );
+    // The detail stays in the log: the message can carry the absolute asset path.
+    return NextResponse.json({ error: 'search unavailable' }, { status: 500 });
   }
 }

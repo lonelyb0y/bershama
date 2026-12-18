@@ -331,6 +331,10 @@ select is(
 
 -- ── 6. tenant isolation ─────────────────────────────────────────────────────
 
+-- RLS only applies to a non-owner role; the assertions above run as the test
+-- owner. Switch to the approver so the other tenant's requisition is filtered.
+set local role authenticated;
+
 select is(
   (select count(*) from public.requisitions),
   2::bigint,

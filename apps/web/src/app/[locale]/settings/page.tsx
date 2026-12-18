@@ -6,6 +6,7 @@ import { LanguagePicker } from '@/components/settings/language-picker';
 import { NotificationsForm } from '@/components/settings/notifications-form';
 import { ProfileForm } from '@/components/settings/profile-form';
 import { SignOutEverywhere } from '@/components/settings/sign-out-everywhere';
+import { AdminMfaPanel } from '@/components/auth/admin-mfa-panel';
 import { getSession } from '@/lib/session';
 import { isLocale, type Locale } from '@/i18n/routing';
 
@@ -111,6 +112,7 @@ export default async function SettingsPage({
         <div className="mt-4">
           <SignOutEverywhere />
         </div>
+        {session.role === 'TENANT_ADMIN' ? <AdminMfaPanel /> : null}
       </section>
     </div>
   );

@@ -16,7 +16,8 @@
 
 import { revalidatePath } from 'next/cache';
 
-import { getSupabaseApi } from '@/lib/supabase/server';
+import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
+import { getSession } from '@/lib/session';
 import { getLocale } from 'next-intl/server';
 import type { Locale } from '@/i18n/routing';
 
@@ -32,6 +33,12 @@ const fail = (field: string, code: string): RequisitionActionResult => ({
   errors: [{ field, message: code }],
   code,
 });
+
+function revalidateRequisitions(locale: Locale) {
+  revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  revalidatePath(`/${locale}/pharmacy`);
+  revalidatePath(`/${locale}/pharmacy/requisitions`);
+}
 
 /**
  * A database error, as a field and a stable code.
@@ -57,6 +64,8 @@ function translateDbError(error: { code?: string; message: string }): Requisitio
   if (m.includes('no editable line')) return fail('form', 'lineNotEditable');
   if (m.includes('only a warehouse manager')) return fail('form', 'forbidden');
   if (m.includes('your role cannot raise')) return fail('form', 'forbidden');
+  if (m.includes('MFA required')) return fail('form', 'mfaRequired');
+  if (m.includes('only the requester')) return fail('form', 'forbidden');
   if (m.includes('IN_TRANSIT')) return fail('kind', 'transitRefused');
   if (m.includes('GTIN')) return fail('gtin', 'gtin');
   if (m.includes('maximum cannot be below')) return fail('tempMaxC', 'tempRange');
@@ -97,7 +106,7 @@ export async function addRequisitionLine(
 
   if (error) return translateDbError(error);
 
-  revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  revalidateRequisitions(locale);
   return { ok: true, errors: [] };
 }
 
@@ -117,7 +126,7 @@ export async function removeRequisitionLine(
   // the request was submitted -- would be noise about a state the user can see.
   await api.rpc('remove_requisition_line', { p_line_id: lineId });
 
-  revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  revalidateRequisitions(locale);
 }
 
 export async function createRequisition(
@@ -132,6 +141,22 @@ export async function createRequisition(
 
   if (!facilityId) return fail('facility', 'facilityRequired');
 
+  const session = await getSession();
+  if (!session || !['TENANT_ADMIN', 'WAREHOUSE_MANAGER', 'PHARMACY_MANAGER'].includes(session.role)) {
+    return fail('form', 'forbidden');
+  }
+  if (session.role === 'PHARMACY_MANAGER') {
+    const supabase = await getSupabase();
+    const { data: facility, error } = await supabase.from('facilities')
+      .select('id')
+      .eq('id', facilityId)
+      .eq('tenant_id', session.tenantId)
+      .eq('kind', 'PHARMACY')
+      .eq('is_active', true)
+      .maybeSingle();
+    if (error || !facility) return fail('facility', 'facilityRequired');
+  }
+
   const { data, error } = await api.rpc('create_requisition', {
     p_facility_id: facilityId,
     // Omitted rather than null: the generated type marks a DEFAULT NULL parameter as
@@ -141,7 +166,7 @@ export async function createRequisition(
 
   if (error) return translateDbError(error);
 
-  revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  revalidateRequisitions(locale);
   return { ok: true, errors: [], code: (data as { id?: string } | null)?.id };
 }
 
@@ -158,7 +183,7 @@ export async function submitRequisition(
 
   if (error) return translateDbError(error);
 
-  revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  revalidateRequisitions(locale);
   return { ok: true, errors: [] };
 }
 
@@ -184,7 +209,7 @@ export async function approveRequisition(
 
   if (error) return translateDbError(error);
 
-  revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  revalidateRequisitions(locale);
   return { ok: true, errors: [] };
 }
 
@@ -205,6 +230,6 @@ export async function rejectRequisition(
 
   if (error) return translateDbError(error);
 
-  revalidatePath(`/${locale}/admin/inventory/requisitions`);
+  revalidateRequisitions(locale);
   return { ok: true, errors: [] };
 }

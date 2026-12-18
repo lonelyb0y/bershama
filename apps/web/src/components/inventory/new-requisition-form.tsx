@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef } from 'react';
 
 import { createRequisition, type RequisitionActionResult } from '@/app/[locale]/admin/inventory/requisitions/actions';
 import type { Locale } from '@/i18n/routing';
+import { Link } from '@/i18n/routing';
 
 /**
  * "Raise a request" — a facility and a reason, nothing else.
@@ -24,9 +25,11 @@ export function NewRequisitionForm({
   facilities,
   locale,
   labels: l,
+  requisitionsPath,
 }: {
   facilities: Array<{ id: string; nameEn: string; nameAr: string | null; code: string; kind: string }>;
   locale: Locale;
+  requisitionsPath?: string;
   labels: {
     title: string;
     facility: string;
@@ -50,16 +53,17 @@ export function NewRequisitionForm({
     }
   }, [state]);
 
-  // Facilities a request can be raised against: pharmacies for a pharmacy
-  // manager's own site, anything for the distributor side. Filtering here rather
-  // than in the database is fine -- the list is a dozen rows and the list is
-  // already tenant-scoped by RLS.
+  // The caller supplies tenant-visible facilities; pharmacy pages supply only active pharmacies.
   const options = facilities.filter((f) => f.kind === 'PHARMACY' || f.kind === 'WAREHOUSE');
 
   if (state.ok) {
     return (
       <p role="status" className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm text-emerald-600">
-        {l.created}
+        {requisitionsPath && state.code ? (
+          <Link href={`${requisitionsPath}?open=${state.code}`} className="underline underline-offset-2">
+            {l.created}
+          </Link>
+        ) : l.created}
       </p>
     );
   }

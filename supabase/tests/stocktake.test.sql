@@ -112,6 +112,7 @@ values
 -- Give the expired batch stock, so a write-off has something to remove.
 set local role authenticated;
 set local request.jwt.claim.sub = 'c0000000-0000-4000-8000-000000000001';
+set local request.jwt.claims = '{"sub":"c0000000-0000-4000-8000-000000000001","aal":"aal2"}';
 
 select lives_ok(
   $sql$select api.receive_stock(

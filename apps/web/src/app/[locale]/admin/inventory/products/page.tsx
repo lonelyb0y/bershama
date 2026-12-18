@@ -12,7 +12,6 @@ import type { Database } from '@/lib/database.types';
 import type { Product } from '@/lib/types';
 
 type ProductRow = Database['public']['Tables']['products']['Row'];
-type FacilityRow = Database['public']['Tables']['facilities']['Row'];
 
 const canWrite = (role: string) =>
   role === 'TENANT_ADMIN' || role === 'WAREHOUSE_MANAGER';
@@ -41,7 +40,7 @@ export default async function ProductsPage({
   let select = supabase
     .from('products')
     .select(
-      'id, sku, name_en, name_ar, generic_name_en, generic_name_ar, form, strength, strength_unit, uom, is_cold_chain, requires_prescription, is_active',
+      'id, sku, name_en, name_ar, generic_name_en, generic_name_ar, form, dosage_form_id, strength, strength_unit, uom, is_cold_chain, requires_prescription, is_active',
     )
     .order('name_en');
 
@@ -52,25 +51,25 @@ export default async function ProductsPage({
     );
   }
 
-  const [productsResult, facilitiesResult] = await Promise.all([
+  const [productsResult, facilitiesResult, dosageFormsResult] = await Promise.all([
     select.limit(200),
     supabase.from('facilities').select('id, code, name_en, name_ar').eq('is_active', true),
+    supabase.from('dosage_forms').select('id, name_en, name_ar, is_active').order('name_en'),
   ]);
 
   let editingProduct: ProductRow[] | null = null;
   if (editingId && editingId !== 'new') {
     const result = await supabase
       .from('products')
-      .select(
-        'id, sku, name_en, name_ar, generic_name_en, generic_name_ar, form, strength, strength_unit, uom, is_cold_chain, requires_prescription, is_active, sell_price_minor',
-      )
+      .select('*')
       .eq('id', editingId)
       .limit(1);
-    editingProduct = (result.data ?? null) as ProductRow[] | null;
+    editingProduct = result.data;
   }
 
-  const products: ProductRow[] = (productsResult.data ?? []) as ProductRow[];
-  const facilities: FacilityRow[] = (facilitiesResult.data ?? []) as FacilityRow[];
+  const products = productsResult.data ?? [];
+  const facilities = facilitiesResult.data ?? [];
+  const dosageForms = dosageFormsResult.data ?? [];
 
   const toProduct = (row: ProductRow): Product => ({
     id: row.id,
@@ -82,6 +81,7 @@ export default async function ProductsPage({
     genericNameAr: row.generic_name_ar ?? null,
     brand: row.brand ?? null,
     form: row.form,
+    dosageFormId: row.dosage_form_id ?? null,
     strength: row.strength,
     strengthUnit: row.strength_unit ?? '',
     packSize: row.pack_size ?? 1,
@@ -100,7 +100,10 @@ export default async function ProductsPage({
   const editingRow = editingProduct?.at(0) ?? null;
   const editing = editingRow ? toProduct(editingRow) : null;
 
-  const displayName = (p: ProductRow) => (locale === 'ar' ? p.name_ar : p.name_en);
+  const displayName = (p: Pick<ProductRow, 'name_ar' | 'name_en'>) => (locale === 'ar' ? p.name_ar : p.name_en);
+  const displayForm = (p: Pick<ProductRow, 'dosage_form_id' | 'form'>) =>
+    dosageForms.find((d) => d.id === p.dosage_form_id)?.[locale === 'ar' ? 'name_ar' : 'name_en'] ??
+    p.form;
 
   return (
     <div className="bg-[var(--surface)] text-[var(--text)]">
@@ -213,7 +216,7 @@ export default async function ProductsPage({
                         <span
                           className="inline-block px-2 py-0.5 rounded text-[10px] font-mono tracking-wider uppercase bg-[var(--surface-2)] text-[var(--text-muted)] border border-[var(--border)]/20"
                         >
-                          {p.form}
+                          {displayForm(p)}
                         </span>
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap font-mono text-[11px] text-[var(--text)]">
@@ -279,8 +282,15 @@ export default async function ProductsPage({
         {/* ── PRODUCT / LOCATION FORM ── */}
         <div className="mt-8 max-w-[48rem]">
           <ProductForm
+            key={editing?.id ?? 'new'}
             canWrite={canWrite(session.role)}
             editing={editing}
+            dosageForms={dosageForms.map((d) => ({
+              id: d.id,
+              nameEn: d.name_en,
+              nameAr: d.name_ar,
+              isActive: d.is_active,
+            }))}
               labels={{
                 titleNew: t('form.newTitle'),
                 register: {
@@ -299,6 +309,9 @@ export default async function ProductsPage({
                 genericNameAr: t('form.genericNameAr'),
                 brand: t('form.brand'),
                 form: t('form.form'),
+                addForm: t('form.addForm'),
+                newFormNameEn: t('form.newFormNameEn'),
+                newFormNameAr: t('form.newFormNameAr'),
                 strength: t('form.strength'),
                 strengthUnit: t('form.strengthUnit'),
                 packSize: t('form.packSize'),

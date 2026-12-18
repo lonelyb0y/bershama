@@ -57,6 +57,7 @@ values
 on conflict (id) do nothing;
 
 set local request.jwt.claim.sub = '55555555-0000-4000-8000-000000000001';
+set local request.jwt.claims = '{"sub":"55555555-0000-4000-8000-000000000001","aal":"aal2"}';
 
 -- ── 1. the invariant ──────────────────────────────────────────────────────────────
 

@@ -90,6 +90,12 @@ create table if not exists auth.users (
   email              text unique,
   encrypted_password text,
   email_confirmed_at timestamptz,
+  -- Match the GoTrue columns used by seed.sql; this is a schema fixture, not an Auth server.
+  instance_id        uuid,
+  confirmation_token varchar(255),
+  recovery_token     varchar(255),
+  email_change       varchar(255),
+  email_change_token_new varchar(255),
   phone              text,
   raw_app_meta_data  jsonb not null default '{}'::jsonb,
   raw_user_meta_data jsonb not null default '{}'::jsonb,

@@ -5,6 +5,7 @@ import { getSupabase } from '@/lib/supabase/server';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { RequisitionQueue } from '@/components/inventory/requisition-queue';
+import { NewRequisitionForm } from '@/components/inventory/new-requisition-form';
 import type { Locale } from '@/i18n/routing';
 import type { Database } from '@/lib/database.types';
 
@@ -20,6 +21,7 @@ export default async function PharmacyDashboard({
   setRequestLocale(locale);
 
   const t = await getTranslations('pharmacy');
+  const requests = await getTranslations('requisitions');
   const session = await getSession();
   if (!session) notFound();
 
@@ -35,19 +37,23 @@ export default async function PharmacyDashboard({
     supabase
       .from('requisitions')
       .select('id, code, status, justification, requested_at, decided_at, facility_id')
+      .eq('tenant_id', session.tenantId)
       .order('requested_at', { ascending: false })
       .limit(50),
-    supabase.from('facilities').select('id, name_en, name_ar, code').eq('is_active', true),
+    supabase.from('facilities').select('id, name_en, name_ar, code, kind')
+      .eq('tenant_id', session.tenantId).eq('kind', 'PHARMACY').eq('is_active', true),
     // A requisition keeps ALLOCATED after it is delivered: the stop carries the
     // delivery fact. Counting the requisition status would always report zero.
     supabase
       .from('delivery_stops')
       .select('requisition_id')
+      .eq('tenant_id', session.tenantId)
       .eq('status', 'DELIVERED')
       .not('requisition_id', 'is', null),
     supabase
       .from('batches')
       .select('id', { count: 'exact', head: true })
+      .eq('tenant_id', session.tenantId)
       .eq('status', 'RELEASED')
       .is('deleted_at', null)
       .gte('expiry_date', todayIso)
@@ -68,13 +74,9 @@ export default async function PharmacyDashboard({
   const delivered = rows.filter((r) => deliveredIds.has(r.id)).length;
   const expiring = expiringBatches.count ?? 0;
 
-  // The pharmacy's own facility: the first active facility in the tenant.
-  const ownFacility = facilityList[0];
-  const facilityName = ownFacility
-    ? locale === 'ar' && ownFacility.name_ar
-      ? ownFacility.name_ar
-      : ownFacility.name_en
-    : t('yourFacility');
+  const facilityNames = new Map(facilityList.map((facility) => [
+    facility.id, locale === 'ar' ? (facility.name_ar ?? facility.name_en) : facility.name_en,
+  ]));
 
   return (
     <div className="bg-[var(--surface)] text-[var(--text)]">
@@ -92,14 +94,27 @@ export default async function PharmacyDashboard({
                 {t('title')}
               </h1>
             </div>
-            <div className="flex items-center gap-3 bg-[var(--surface-2)] px-3 py-2 rounded-lg border border-[var(--border)]/30">
-              <span className="inline-flex items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
-                <span className="inline-block w-2 h-2 rounded-full bg-[var(--primary)]" />
-                {facilityName}
-              </span>
-            </div>
           </div>
         </section>
+
+        <NewRequisitionForm
+          facilities={facilityList.map((facility) => ({
+            id: facility.id, nameEn: facility.name_en, nameAr: facility.name_ar,
+            code: facility.code, kind: facility.kind,
+          }))}
+          locale={locale}
+          requisitionsPath="/pharmacy/requisitions"
+          labels={{
+            title: requests('new.title'),
+            facility: requests('new.facility'),
+            justification: requests('new.justification'),
+            justificationHint: requests('new.justificationHint'),
+            submit: requests('new.submit'),
+            facilityRequired: requests('new.facilityRequired'),
+            errorSummary: requests('new.errorSummary'),
+            created: requests('new.created'),
+          }}
+        />
 
         {/* ── FOUR OPERATIONAL FIGURE PANELS ── */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -229,7 +244,7 @@ export default async function PharmacyDashboard({
               rows={rows.map((r) => ({
                 id: r.id,
                 code: r.code,
-                facility: facilityName,
+                facility: facilityNames.get(r.facility_id) ?? r.facility_id.slice(0, 8),
                 status: deliveredIds.has(r.id) ? 'DELIVERED' : r.status,
                 statusLabel: t(`status.${deliveredIds.has(r.id) ? 'DELIVERED' : r.status}`),
                 requestedAgo: '',
@@ -257,6 +272,7 @@ export default async function PharmacyDashboard({
               }}
               locale={locale}
               showFilters={false}
+              requisitionsPath="/pharmacy/requisitions"
             />
           </div>
         </section>

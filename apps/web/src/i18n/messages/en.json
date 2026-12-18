@@ -176,7 +176,8 @@
       "errorSelfApprove": "You cannot approve your own request. Ask another manager.",
       "errorForbidden": "Your role cannot decide this request.",
       "errorReasonRequired": "Give a reason for the rejection.",
-      "errorUnknown": "The decision was refused. Reload the page and try again."
+      "errorUnknown": "The decision was refused. Reload the page and try again.",
+      "errorMfaRequired": "Verify your sign-in with your authenticator in Settings before changing requests."
     },
     "editor": {
       "add": "Add to the request",
@@ -193,6 +194,8 @@
       "errorSummary": "The line could not be added",
       "lineAdded": "Added to the request.",
       "lineRemoved": "Line removed.",
+      "errorForm": "The line could not be changed. Check your permissions and try again.",
+      "errorMfaRequired": "Verify your sign-in with your authenticator in Settings before changing requests.",
       "noLines": "No lines yet. Add the products this facility needs."
     },
     "column": {
@@ -532,6 +535,9 @@
       "genericNameAr": "Generic name (Arabic)",
       "brand": "Brand",
       "form": "Form",
+      "addForm": "Add a form",
+      "newFormNameEn": "New form name (English)",
+      "newFormNameAr": "New form name (Arabic)",
       "strength": "Strength",
       "strengthUnit": "Strength unit",
       "packSize": "Pack size",
@@ -719,6 +725,7 @@
       "returnSubmit": "Record the return",
       "returnDone": "Stock return recorded",
       "returned": "Returned",
+      "positionDenied": "Location sharing is off, so the dispatcher cannot see your position. Allow location in the browser to share it.",
       "meanings": {
         "received in good condition": "Received in good condition",
         "received, damaged packaging": "Received, packaging damaged",
@@ -1232,6 +1239,30 @@
       "requisitions": "Requisition decisions",
       "requisitionsBody": "When an order is allocated, filled, or refused.",
       "saved": "Saved"
+    },
+    "mfa": {
+      "title": "Admin two-step verification",
+      "body": "Verify with an authenticator app before making admin changes. You can still browse without verification.",
+      "loading": "Checking session security…",
+      "enroll": "Set up authenticator",
+      "working": "Working…",
+      "verify": "Verify code",
+      "retry": "Try again",
+      "setupHint": "Scan this QR code with your authenticator app, or enter the setup secret manually.",
+      "qrAlt": "Authenticator setup QR code",
+      "manualSecret": "Manual setup secret",
+      "secretWarning": "Keep this secret private. It is shown only during setup and disappears after verification or leaving this page.",
+      "existingHint": "Use your existing authenticator. If setup was interrupted, use the secret you already saved; the setup secret cannot be shown again.",
+      "codeLabel": "6-digit authenticator code",
+      "codeHint": "Enter the current code using digits 0–9, including any leading zero.",
+      "codeError": "Enter the 6-digit code from your authenticator.",
+      "loadError": "Could not check session security. Sign in again if retrying does not help.",
+      "enrollError": "Could not set up the authenticator. Please try again.",
+      "verifyError": "Could not verify the code. Use a fresh code and try again, or sign in again if your session expired.",
+    "sessionError": "The code was accepted, but this session was not upgraded. Sign in again, then verify.",
+      "success": "This session is verified. Admin changes are enabled.",
+      "banner": "Admin changes need two-step verification. Browsing remains available.",
+      "settingsLink": "Verify in security settings"
     },
     "security": {
       "title": "Security",

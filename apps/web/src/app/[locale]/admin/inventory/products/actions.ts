@@ -18,9 +18,13 @@
 
 import { revalidatePath } from 'next/cache';
 
-import { getSupabaseApi } from '@/lib/supabase/server';
+import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
+import { getSession } from '@/lib/session';
 import { getLocale } from 'next-intl/server';
 import type { Locale } from '@/i18n/routing';
+import {
+  DOSAGE_FORM_NAME_MAX_LENGTH, isUuid, PRODUCT_FORMS, STOCK_UNITS, STRENGTH_UNITS,
+} from '@/lib/product-validation';
 
 export interface FieldError {
   field: string;
@@ -115,8 +119,35 @@ export async function saveProduct(
   }
 
   const atcCode = optional(form.get('atcCode'));
-  if (atcCode && !/^[A-Z]\d{2}[A-Z]?\d?$/i.test(atcCode)) {
+  if (atcCode && !/^[A-Z](?:\d{2}(?:[A-Z](?:[A-Z](?:\d{2})?)?)?)?$/i.test(atcCode)) {
     errors.push({ field: 'atcCode', message: 'An ATC code looks like N02BE01' });
+  }
+
+  // The rendered form is a select, but a server action accepts arbitrary FormData --
+  // and 'unit' (the old fallback) was not even a member of private.stock_unit.
+  const uom = requiredString(form.get('uom'));
+  if (!STOCK_UNITS.some((unit) => unit === uom)) {
+    errors.push({ field: 'uom', message: 'Unknown stock unit' });
+  }
+
+  const formChoice = requiredString(form.get('form'));
+  const dosageFormId = formChoice.startsWith('custom:')
+    ? formChoice.slice('custom:'.length)
+    : null;
+  if (dosageFormId !== null ? !isUuid(dosageFormId) : !PRODUCT_FORMS.some((value) => value === formChoice)) {
+    errors.push({ field: 'form', message: 'Choose a valid dosage form' });
+  }
+
+  const strengthUnitInput = form.get('strengthUnit');
+  const strengthUnit = optional(strengthUnitInput);
+  if ((strengthUnitInput !== null && typeof strengthUnitInput !== 'string') ||
+      (strengthUnit !== null && !STRENGTH_UNITS.some((unit) => unit === strengthUnit))) {
+    errors.push({ field: 'strengthUnit', message: 'Unknown strength unit' });
+  }
+
+  const id = optional(form.get('id'));
+  if (form.has('id') && !isUuid(id)) {
+    errors.push({ field: 'id', message: 'A valid product ID is required' });
   }
 
   if (errors.length > 0) return { ok: false, errors };
@@ -128,11 +159,13 @@ export async function saveProduct(
     generic_name_en: optional(form.get('genericNameEn')),
     generic_name_ar: optional(form.get('genericNameAr')),
     brand: optional(form.get('brand')),
-    form: requiredString(form.get('form')) || 'UNSPECIFIED',
+    // A tenant-defined form arrives as custom:<uuid>. The legacy enum is kept as
+    // UNSPECIFIED then, so the report key never claims a classification nobody made.
+    form: dosageFormId !== null ? 'UNSPECIFIED' : formChoice,
     strength: requiredString(form.get('strength')),
-    strength_unit: optional(form.get('strengthUnit')),
+    strength_unit: strengthUnit,
     pack_size: packSize,
-    uom: requiredString(form.get('uom')) || 'unit',
+    uom,
     atc_code: atcCode?.toUpperCase() ?? null,
     gtin,
     eda_reg_no: optional(form.get('edaRegNo')),
@@ -140,12 +173,11 @@ export async function saveProduct(
     is_controlled: boolean(form, 'isControlled'),
     is_cold_chain: boolean(form, 'isColdChain'),
     shelf_life_months: shelfLifeMonths,
-    is_active: form.get('isActive') !== 'off',
+    is_active: boolean(form, 'isActive'),
   };
 
     // Piastres from a field entered in pounds; see minorFromField.
     const sellPrice = minorFromField(form.get('sellPrice'));
-const id = optional(form.get('id'));
 
     // Through api.* rather than a table write. The tenant triggers call private.*,
     // which a client role cannot name, so a direct insert or update returns 42501 --
@@ -174,6 +206,7 @@ const id = optional(form.get('id'));
       ...(row.atc_code ? { p_atc_code: row.atc_code } : {}),
       ...(row.gtin ? { p_gtin: row.gtin } : {}),
       ...(row.eda_reg_no ? { p_eda_reg_no: row.eda_reg_no } : {}),
+      ...(dosageFormId ? { p_dosage_form_id: dosageFormId } : {}),
     };
 
     const { error } = id
@@ -197,6 +230,65 @@ const id = optional(form.get('id'));
 
   revalidatePath(`/${locale}/admin/inventory/products`);
   return ok(id ? undefined : 'created');
+}
+
+/* ── dosage forms ─────────────────────────────────────────────────────────── */
+
+/**
+ * Add a tenant-defined dosage form and hand it back for immediate selection.
+ *
+ * A direct table write like the catalogue actions above: the RLS policy is the
+ * authorization check, and the tenant trigger fills tenant_id from the caller's
+ * session rather than accepting it from the browser.
+ */
+export async function addDosageForm(input: unknown): Promise<{
+  ok: boolean;
+  message?: string;
+  form?: { id: string; nameEn: string; nameAr: string };
+}> {
+  if (typeof input !== 'object' || input === null ||
+      !('nameEn' in input) || !('nameAr' in input) ||
+      typeof input.nameEn !== 'string' || typeof input.nameAr !== 'string') {
+    return { ok: false, message: 'Both names must be text' };
+  }
+  const nameEn = input.nameEn.trim();
+  const nameAr = input.nameAr.trim();
+  if (!nameEn || !nameAr) return { ok: false, message: 'Both names are required' };
+  if (nameEn.length > DOSAGE_FORM_NAME_MAX_LENGTH || nameAr.length > DOSAGE_FORM_NAME_MAX_LENGTH) {
+    return { ok: false, message: `Names must be ${DOSAGE_FORM_NAME_MAX_LENGTH} characters or fewer` };
+  }
+
+  const locale = (await getLocale()) as Locale;
+  const supabase = await getSupabase();
+  const session = await getSession();
+  if (!session) return { ok: false, message: 'Not signed in' };
+
+  // Not user-facing; unique per tenant and stable enough to reference in reports.
+  const slug = nameEn
+    .toUpperCase()
+    .replace(/[^A-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 22);
+  const code = (slug || 'FORM').padEnd(2, '1');
+
+  const { data, error } = await supabase
+    .from('dosage_forms')
+    .insert({ tenant_id: session.tenantId, code, name_en: nameEn, name_ar: nameAr })
+    .select('id, name_en, name_ar')
+    .single();
+
+  if (error) {
+    return {
+      ok: false,
+      message:
+        error.code === '23505'
+          ? 'That form already exists; pick it from the list.'
+          : error.message,
+    };
+  }
+
+  revalidatePath(`/${locale}/admin/inventory/products`);
+  return { ok: true, form: { id: data.id, nameEn: data.name_en, nameAr: data.name_ar } };
 }
 
 /* ── storage locations ─────────────────────────────────────────────────────── */

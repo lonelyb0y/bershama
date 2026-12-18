@@ -1,10 +1,13 @@
 'use client';
 
-import { useActionState } from 'react';
+import { useActionState, useState, useTransition } from 'react';
 
-import { saveProduct, type ActionResult } from '@/app/[locale]/admin/inventory/products/actions';
+import { addDosageForm, saveProduct, type ActionResult } from '@/app/[locale]/admin/inventory/products/actions';
 import type { Product } from '@/lib/types';
 import { RegisterLookup } from '@/components/inventory/register-lookup';
+import {
+  DOSAGE_FORM_NAME_MAX_LENGTH, PRODUCT_FORMS, STOCK_UNITS, STRENGTH_UNITS,
+} from '@/lib/product-validation';
 
 export interface ProductFormLabels {
   titleNew: string;
@@ -25,6 +28,10 @@ export interface ProductFormLabels {
   genericNameAr: string;
   brand: string;
   form: string;
+  /** The "+" control beside the dosage-form picker. */
+  addForm: string;
+  newFormNameEn: string;
+  newFormNameAr: string;
   strength: string;
   strengthUnit: string;
   packSize: string;
@@ -65,26 +72,22 @@ export interface ProductFormLabels {
  * saying "validation failed" for a twenty-field form makes the user hunt, and
  * hunting through a catalogue form is how you get the wrong SKU saved.
  */
-/**
- * private.stock_unit's members, for the strength-unit picker.
- *
- * Written out rather than derived because the database is the authority and a
- * generated list would need a round trip to render a form -- and because a value
- * that is not in this list is refused by the enum, which is the behaviour we want
- * rather than a value silently coerced.
- */
-const STRENGTH_UNITS = ['mg', 'g', 'mcg', 'ml', 'IU', '%', 'units'] as const;
-
-/** private.stock_unit's members: the unit a product's stock is counted in. */
-const STOCK_UNITS = ['BOX', 'STRIP', 'BOTTLE', 'TUBE', 'VIAL', 'SACHET', 'KIT'] as const;
+export interface DosageFormOption {
+  id: string;
+  nameEn: string;
+  nameAr: string;
+  isActive: boolean;
+}
 
 export function ProductForm({
   canWrite,
   editing,
+  dosageForms,
   labels: l,
 }: {
   canWrite: boolean;
   editing: Product | null;
+  dosageForms: DosageFormOption[];
   labels: ProductFormLabels;
 }) {
   const [state, formAction, pending] = useActionState<ActionResult, FormData>(saveProduct, {
@@ -92,13 +95,41 @@ export function ProductForm({
     errors: [],
   });
 
+  // The picker is controlled so a form added at runtime can be selected in place.
+  const [forms, setForms] = useState(dosageForms);
+  const [formChoice, setFormChoice] = useState(
+    editing?.dosageFormId ? `custom:${editing.dosageFormId}` : editing?.form ?? 'TABLET',
+  );
+  const [addingForm, setAddingForm] = useState(false);
+  const [newFormEn, setNewFormEn] = useState('');
+  const [newFormAr, setNewFormAr] = useState('');
+  const [addFormError, setAddFormError] = useState<string | null>(null);
+  const [addPending, startAdd] = useTransition();
+
+  function addForm() {
+    startAdd(async () => {
+      const result = await addDosageForm({ nameEn: newFormEn, nameAr: newFormAr });
+      if (!result.ok || !result.form) {
+        setAddFormError(result.message ?? 'could not add the form');
+        return;
+      }
+      const added = result.form;
+      setForms((current) => [...current, { ...added, isActive: true }]);
+      setFormChoice(`custom:${added.id}`);
+      setAddingForm(false);
+      setNewFormEn('');
+      setNewFormAr('');
+      setAddFormError(null);
+    });
+  }
+
   if (!canWrite) return null;
 
   const errorFor = (field: string) => state.errors.find((e) => e.field === field)?.message;
 
   return (
     <details
-      open={editing !== null || state.ok}
+      open={editing !== null || state.ok || state.errors.length > 0}
       className="w-fit max-w-full rounded-xl border"
     >
       <summary className="cursor-pointer rounded-lg px-3 py-2 text-sm font-medium select-none hover:bg-[color:var(--text-muted)]/10">
@@ -113,6 +144,7 @@ export function ProductForm({
             {state.message === 'created' ? l.created : l.saved}
           </p>
         )}
+        {errorFor('id') && <p role="alert" className="text-sm text-red-500">{errorFor('id')}</p>}
 
         {/* Above the fields, because the point is to avoid filling them. Someone who does
             not want to type fourteen fields by hand should not have to scroll past all
@@ -126,7 +158,86 @@ export function ProductForm({
           <Field label={l.genericNameEn} name="genericNameEn" defaultValue={editing?.genericNameEn ?? ''} error={errorFor('genericNameEn')} />
           <Field label={l.genericNameAr} name="genericNameAr" defaultValue={editing?.genericNameAr ?? ''} error={errorFor('genericNameAr')} dir="rtl" />
           <Field label={l.brand} name="brand" defaultValue={editing?.brand ?? ''} error={errorFor('brand')} />
-          <Field label={l.form} name="form" defaultValue={editing?.form ?? 'TABLET'} error={errorFor('form')} dir="ltr" />
+          {/* A select, not a text input: the database holds an enum, so free text
+              could only ever be right by luck. Tenant-defined forms are listed
+              after it and submitted as custom:<id>. */}
+          <div className="block">
+            <label htmlFor="product-form-choice" className="mb-1 block text-xs font-medium">{l.form}</label>
+            <div className="flex gap-2">
+              <select
+                id="product-form-choice"
+                name="form"
+                aria-invalid={Boolean(errorFor('form'))}
+                aria-describedby={errorFor('form') ? 'product-form-choice-error' : undefined}
+                value={formChoice}
+                onChange={(event) => setFormChoice(event.target.value)}
+                className="w-full rounded-lg border px-3 py-2 text-sm"
+              >
+                {PRODUCT_FORMS.map((dosageForm) => (
+                  <option key={dosageForm} value={dosageForm}>
+                    {dosageForm}
+                  </option>
+                ))}
+                {forms.map((dosageForm) => (
+                  <option
+                    key={dosageForm.id}
+                    value={`custom:${dosageForm.id}`}
+                    disabled={!dosageForm.isActive && dosageForm.id !== editing?.dosageFormId}
+                  >
+                    {dosageForm.nameEn} · {dosageForm.nameAr}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setAddingForm((open) => !open)}
+                aria-expanded={addingForm}
+                aria-label={l.addForm}
+                title={l.addForm}
+                className="shrink-0 rounded-lg border px-3 text-lg leading-none hover:bg-[color:var(--text-muted)]/10"
+              >
+                +
+              </button>
+            </div>
+            {errorFor('form') && (
+              <p id="product-form-choice-error" role="alert" className="mt-1 text-xs text-red-500">
+                {errorFor('form')}
+              </p>
+            )}
+            {addingForm && (
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="text-xs">
+                  <span className="mb-1 block font-medium">{l.newFormNameEn}</span>
+                  <input
+                    maxLength={DOSAGE_FORM_NAME_MAX_LENGTH}
+                    value={newFormEn}
+                    onChange={(event) => setNewFormEn(event.target.value)}
+                    dir="ltr"
+                    className="rounded-lg border px-2 py-1 text-sm"
+                  />
+                </label>
+                <label className="text-xs">
+                  <span className="mb-1 block font-medium">{l.newFormNameAr}</span>
+                  <input
+                    maxLength={DOSAGE_FORM_NAME_MAX_LENGTH}
+                    value={newFormAr}
+                    onChange={(event) => setNewFormAr(event.target.value)}
+                    dir="rtl"
+                    className="rounded-lg border px-2 py-1 text-sm"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={addForm}
+                  disabled={addPending || !newFormEn.trim() || !newFormAr.trim()}
+                  className="rounded-lg border px-3 py-1 text-sm disabled:opacity-50"
+                >
+                  {l.addForm}
+                </button>
+              </div>
+            )}
+            {addFormError && <p className="mt-1 text-xs text-red-600">{addFormError}</p>}
+          </div>
           <Field label={l.strength} name="strength" defaultValue={editing?.strength} error={errorFor('strength')} required dir="ltr" />
           {/* A select, not a text input: the database holds an enum, so a free-text field can
               only ever be right by luck. The placeholder value keeps the field
@@ -136,6 +247,8 @@ export function ProductForm({
                 <span className="mb-1 block text-xs font-medium">{l.strengthUnit}</span>
                 <select
                   name="strengthUnit"
+                  aria-invalid={Boolean(errorFor('strengthUnit'))}
+                  aria-describedby={errorFor('strengthUnit') ? 'strengthUnit-error' : undefined}
                   defaultValue={editing?.strengthUnit ?? ''}
                   className="w-full rounded-lg border px-3 py-2 text-sm"
                 >
@@ -146,6 +259,9 @@ export function ProductForm({
                     </option>
                   ))}
                 </select>
+                {errorFor('strengthUnit') && (
+                  <p id="strengthUnit-error" role="alert" className="mt-1 text-xs text-red-500">{errorFor('strengthUnit')}</p>
+                )}
               </label>
           <Field label={l.packSize} name="packSize" type="number" defaultValue={editing?.packSize ?? 1} error={errorFor('packSize')} required dir="ltr" />
           {/* Also an enum, and also was a text input. Its default was the string "unit",
@@ -156,6 +272,8 @@ export function ProductForm({
                 <span className="mb-1 block text-xs font-medium">{l.uom}</span>
                 <select
                   name="uom"
+                  aria-invalid={Boolean(errorFor('uom'))}
+                  aria-describedby={errorFor('uom') ? 'uom-error' : undefined}
                   defaultValue={editing?.uom ?? 'BOX'}
                   className="w-full rounded-lg border px-3 py-2 text-sm"
                 >
@@ -165,6 +283,9 @@ export function ProductForm({
                     </option>
                   ))}
                 </select>
+                {errorFor('uom') && (
+                  <p id="uom-error" role="alert" className="mt-1 text-xs text-red-500">{errorFor('uom')}</p>
+                )}
               </label>
           <Field label={l.atcCode} name="atcCode" defaultValue={editing?.atcCode ?? ''} error={errorFor('atcCode')} dir="ltr" placeholder="N02BE01" />
           <Field label={l.gtin} name="gtin" defaultValue={editing?.gtin ?? ''} error={errorFor('gtin')} dir="ltr" inputMode="numeric" />
@@ -190,9 +311,7 @@ export function ProductForm({
           <Check label={l.requiresPrescription} name="requiresPrescription" defaultChecked={editing?.requiresPrescription ?? false} />
           <Check label={l.isControlled} name="isControlled" defaultChecked={editing?.isControlled ?? false} />
           <Check label={l.isColdChain} name="isColdChain" defaultChecked={editing?.isColdChain ?? false} />
-          {/* Default checked when new, and `off` when unticked, which is how a
-              bare checkbox submits "not set" — a hidden field with the same name
-              handles the unchecked case explicitly below. */}
+          {/* Checked when new; an unchecked box is omitted and parsed as false on update. */}
           <Check label={l.isActive} name="isActive" defaultChecked={editing?.isActive ?? true} />
         </fieldset>
 
@@ -300,10 +419,6 @@ function Check({
         name={name}
         defaultChecked={defaultChecked}
         className="size-4 rounded border"
-        // A checkbox with no hidden companion submits nothing when unticked, so
-        // an unchecked "is active" would be indistinguishable from a field that
-        // was never rendered. This makes the false explicit.
-        {...(name === 'isActive' ? {} : {})}
       />
       {label}
     </label>
