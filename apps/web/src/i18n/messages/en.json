@@ -156,7 +156,8 @@
       "submit": "Create the request",
       "facilityRequired": "Choose the facility this is for",
       "errorSummary": "The request could not be created",
-      "created": "Request created. Add the lines you need."
+      "created": "Request created. Add the lines you need.",
+      "mfaRequired": "Verify your sign-in with your authenticator in Settings before raising a request."
     },
     "detail": {
       "product": "Product",

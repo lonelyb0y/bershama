@@ -113,6 +113,7 @@ export default async function PharmacyDashboard({
             facilityRequired: requests('new.facilityRequired'),
             errorSummary: requests('new.errorSummary'),
             created: requests('new.created'),
+            mfaRequired: requests('new.mfaRequired'),
           }}
         />
 

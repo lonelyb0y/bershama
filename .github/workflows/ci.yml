@@ -171,7 +171,6 @@ jobs:
           ./scripts/ci-fixture.sh check
           export NEXT_PUBLIC_SUPABASE_URL="$STAGING_SUPABASE_URL"
           export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$STAGING_SUPABASE_PUBLISHABLE_KEY"
-          export SUPABASE_SECRET_KEY="$STAGING_SUPABASE_SERVICE_ROLE_KEY"
           setsid pnpm --filter @bershama/web dev --hostname 127.0.0.1 \
             > "$RUNNER_TEMP/e2e-server.log" 2>&1 < /dev/null &
           pid=$!
@@ -236,12 +235,12 @@ jobs:
           if [ -f "$RUNNER_TEMP/e2e-server.pid" ]; then
             pid="$(cat "$RUNNER_TEMP/e2e-server.pid")"
             if kill -0 -- "-$pid" 2>/dev/null; then
-              kill -TERM -- "-$pid"
+              kill -TERM -- "-$pid" || true
               for attempt in $(seq 1 10); do
                 if ! kill -0 -- "-$pid" 2>/dev/null; then break; fi
                 sleep 1
               done
-              if kill -0 -- "-$pid" 2>/dev/null; then kill -KILL -- "-$pid"; fi
+              if kill -0 -- "-$pid" 2>/dev/null; then kill -KILL -- "-$pid" || true; fi
             fi
           fi
           rm -f "$RUNNER_TEMP/e2e-server.pid" "$RUNNER_TEMP/e2e-server.log" "$RUNNER_TEMP/e2e-smoke.log"

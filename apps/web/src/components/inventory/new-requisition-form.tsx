@@ -39,6 +39,7 @@ export function NewRequisitionForm({
     facilityRequired: string;
     errorSummary: string;
     created: string;
+    mfaRequired: string;
   };
 }) {
   const [state, formAction, pending] = useActionState<RequisitionActionResult, FormData>(
@@ -88,7 +89,11 @@ export function NewRequisitionForm({
               {state.errors.map((e) => (
                 <li key={e.field}>
                   <a href="#new-req-facility" className="underline underline-offset-2">
-                    {e.field === 'facility' ? l.facilityRequired : e.message}
+                    {e.field === 'facility'
+                      ? l.facilityRequired
+                      : state.code === 'mfaRequired'
+                        ? l.mfaRequired
+                        : e.message}
                   </a>
                 </li>
               ))}
