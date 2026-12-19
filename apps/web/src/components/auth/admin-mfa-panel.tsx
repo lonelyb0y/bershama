@@ -24,6 +24,10 @@ export function AdminMfaPanel() {
   // Setup material stays in memory only. It is shown once and never persisted client-side.
   const [setup, setSetup] = useState<{ uri: string; secret: string; backupCodes: string[] } | null>(null);
   const [password, setPassword] = useState('');
+  // OAuth-only accounts (Google) have no password to confirm. Better Auth's
+  // allowPasswordless lets them enable/manage 2FA without one, so the field is
+  // hidden for them; password accounts still have to confirm.
+  const [hasPassword, setHasPassword] = useState(true);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<MfaError | null>(null);
@@ -38,6 +42,10 @@ export function AdminMfaPanel() {
         if (cancelled) return;
         setEnabled(!!data.user.twoFactorEnabled);
         setStatus(data.user.twoFactorEnabled ? 'verified' : 'ready');
+        const { data: accounts } = await authClient.listAccounts();
+        if (!cancelled && accounts) {
+          setHasPassword(accounts.some((account) => account.providerId === 'credential'));
+        }
       } catch {
         if (!cancelled) {
           setError('loadError');
@@ -51,7 +59,7 @@ export function AdminMfaPanel() {
 
   async function enroll() {
     if (busy) return;
-    if (!password) {
+    if (hasPassword && !password) {
       setError('passwordError');
       return;
     }
@@ -60,7 +68,7 @@ export function AdminMfaPanel() {
     try {
       // Enabling does not activate 2FA: it returns the TOTP secret and backup
       // codes, and the factor becomes active only after verifyTotp succeeds.
-      const { data, error: enrollError } = await authClient.twoFactor.enable({ password });
+      const { data, error: enrollError } = await authClient.twoFactor.enable(hasPassword ? { password } : {});
       if (enrollError || !data || data.method !== 'totp') throw new Error('MFA enrollment failed');
       const secret = new URL(data.totpURI).searchParams.get('secret') ?? '';
       setSetup({ uri: data.totpURI, secret, backupCodes: data.backupCodes });
@@ -108,14 +116,14 @@ export function AdminMfaPanel() {
 
   async function disable() {
     if (busy) return;
-    if (!password) {
+    if (hasPassword && !password) {
       setError('passwordError');
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const { error: disableError } = await authClient.twoFactor.disable({ password });
+      const { error: disableError } = await authClient.twoFactor.disable(hasPassword ? { password } : {});
       if (disableError) throw new Error('MFA disable failed');
       setEnabled(false);
       setPassword('');
@@ -168,7 +176,7 @@ export function AdminMfaPanel() {
 
       {status === 'ready' && !enabled && !setup ? (
         <div className="space-y-3">
-          {passwordField}
+          {hasPassword ? passwordField : null}
           <button type="button" className={buttonClass} disabled={busy} onClick={enroll}>
             {t(busy ? 'working' : 'enroll')}
           </button>
@@ -223,7 +231,7 @@ export function AdminMfaPanel() {
       {enabled ? (
         <div className="space-y-3">
           <p className="text-sm text-[var(--text-muted)]">{t('existingHint')}</p>
-          {passwordField}
+          {hasPassword ? passwordField : null}
           <button type="button" className={buttonClass} disabled={busy} onClick={disable}>
             {t(busy ? 'working' : 'disable')}
           </button>
