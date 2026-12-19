@@ -15,9 +15,11 @@
 -- Nothing here reads or deletes from the old `auth` schema beyond the import;
 -- it stays as a frozen archive.
 
+-- public."user".id is uuid (better-auth-schema.sql creates it that way), and
+-- account/session/two_factor user ids are uuid too; text casts would fail.
 insert into public."user" (id, name, email, email_verified, image, created_at, updated_at)
 select
-  u.id::text,
+  u.id,
   coalesce(
     nullif(btrim(p.full_name), ''),
     nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
@@ -45,17 +47,17 @@ select
   gen_random_uuid()::text,
   u.id::text,
   'credential',
-  u.id::text,
+  u.id,
   u.encrypted_password,
   coalesce(u.created_at, now()),
   coalesce(u.updated_at, u.created_at, now())
 from auth.users u
-join public."user" bu on bu.id = u.id::text
+join public."user" bu on bu.id = u.id
 where u.encrypted_password is not null
   and u.deleted_at is null
   and not exists (
     select 1 from public.account a
-    where a.user_id = u.id::text and a.provider_id = 'credential'
+    where a.user_id = u.id and a.provider_id = 'credential'
   );
 
 -- OAuth identities (the one Google user). The provider subject is the account id.
@@ -64,13 +66,13 @@ select
   gen_random_uuid()::text,
   i.provider_id,
   i.provider,
-  i.user_id::text,
+  i.user_id,
   now(),
   now()
 from auth.identities i
-join public."user" bu on bu.id = i.user_id::text
+join public."user" bu on bu.id = i.user_id
 where i.provider <> 'email'
   and not exists (
     select 1 from public.account a
-    where a.user_id = i.user_id::text and a.provider_id = i.provider
+    where a.user_id = i.user_id and a.provider_id = i.provider
   );
