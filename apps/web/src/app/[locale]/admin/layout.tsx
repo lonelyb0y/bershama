@@ -2,7 +2,8 @@ import { AuthenticatedShell } from '@/components/authenticated-shell';
 import { getTranslations } from 'next-intl/server';
 import { isLocale, Link } from '@/i18n/routing';
 import { getSession } from '@/lib/session';
-import { getSupabase } from '@/lib/supabase/server';
+import { auth } from '@/lib/auth';
+import { headers } from 'next/headers';
 
 // The guard lives here, in the layout, so it runs once for the whole /admin
 // subtree. A page that forgets to call it is still protected.
@@ -18,9 +19,11 @@ export default async function AdminLayout({
   let needsMfa = session?.role === 'TENANT_ADMIN' && isLocale(locale);
   if (needsMfa) {
     try {
-      const supabase = await getSupabase();
-      const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      needsMfa = !!error || data?.currentLevel !== 'aal2';
+      // Better Auth gates sign-in itself when 2FA is enabled, so a session for
+      // a 2FA-enabled user has already passed the second factor. What the
+      // notice asks for is enabling it at all.
+      const betterSession = await auth.api.getSession({ headers: await headers() });
+      needsMfa = !betterSession?.user.twoFactorEnabled;
     } catch {
       // This notice must never turn an assurance lookup failure into a read gate.
     }

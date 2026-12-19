@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import type { Locale } from '@/i18n/routing';
@@ -33,36 +35,46 @@ export default async function DriverPage({
 
   if (!ROLES_BY_SURFACE.driver.includes(session.role)) notFound();
 
-  const supabase = await getSupabase();
+  const { trip, stopList, returnedStopIds } = await withUserSession(async (tx) => {
+    const [trip] = await queryRows<TripRow>(
+      tx,
+      sql`select id, run_date, status, vehicle_id, driver_id, notes
+          from trips
+          where driver_id = ${session.userId}
+            and status not in ('COMPLETED', 'CANCELLED')
+          order by run_date
+          limit 1`,
+    );
 
-  const { data: tripData } = await supabase
-    .from('trips')
-    .select('id, run_date, status, vehicle_id, driver_id, notes')
-    .eq('driver_id', session.userId)
-    .not('status', 'in', '(COMPLETED,CANCELLED)')
-    .order('run_date', { ascending: true })
-    .limit(1);
+    const stopList = trip
+      ? await queryRows<StopRow>(
+          tx,
+          sql`select id, sequence, status, facility_id, requisition_id,
+                     arrived_at, delivered_at, latitude, longitude
+              from delivery_stops
+              where trip_id = ${trip.id}
+              order by sequence`,
+        )
+      : [];
 
-  const trip = (tripData ?? [])[0] as TripRow | undefined;
+    const returnedStops =
+      stopList.length > 0
+        ? await queryRows<{ stop_id: string }>(
+            tx,
+            sql`select stop_id from delivery_returns
+                where stop_id in (${sql.join(
+                  stopList.map((s) => sql`${s.id}`),
+                  sql`, `,
+                )})`,
+          )
+        : [];
 
-  const stops = trip
-    ? (
-        await supabase
-          .from('delivery_stops')
-          .select('id, sequence, status, facility_id, requisition_id, arrived_at, delivered_at, latitude, longitude')
-          .eq('trip_id', trip.id)
-          .order('sequence', { ascending: true })
-      ).data ?? []
-    : [];
-
-  const stopList: StopRow[] = stops as StopRow[];
-
-  const returnedStops = trip && stopList.length > 0
-    ? await supabase.from('delivery_returns').select('stop_id').in('stop_id', stopList.map((s) => s.id))
-    : null;
-  const returnedStopIds = new Set(
-    ((returnedStops?.data ?? []) as Array<{ stop_id: string }>).map((r) => r.stop_id),
-  );
+    return {
+      trip,
+      stopList,
+      returnedStopIds: new Set(returnedStops.map((r) => r.stop_id)),
+    };
+  });
 
   const pendingStops = stopList.filter(
     (s) => s.status !== 'DELIVERED' && s.status !== 'FAILED'

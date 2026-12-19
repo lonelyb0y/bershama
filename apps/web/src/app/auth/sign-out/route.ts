@@ -4,21 +4,18 @@
 // loading an <img src="/auth/sign-out">, which makes logging someone out a
 // trivial cross-site attack.
 //
-// Supabase invalidates the refresh token server-side, so the session is genuinely
-// revoked rather than just cleared in the browser.
-//
-// Note the missing request parameter: Next.js fixes the handler signature, and a
-// declared-but-unused parameter only exists to satisfy the linter. signOut()
-// works from the cookie alone.
+// Better Auth deletes the session row, so the session is genuinely revoked
+// rather than just cleared in the browser.
 
 import { redirect } from 'next/navigation';
+import { headers } from 'next/headers';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { auth } from '@/lib/auth';
 import { routing } from '@/i18n/routing';
 
 export async function POST() {
-  const supabase = await getSupabase();
-  await supabase.auth.signOut();
+  // A sign-out with no session has nothing to revoke; it still redirects.
+  await auth.api.signOut({ headers: await headers() }).catch(() => undefined);
 
   // Relative redirect to the default locale's login. Never derive this from a
   // user-supplied parameter, which would be an open redirect.

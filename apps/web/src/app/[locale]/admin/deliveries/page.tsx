@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { Link } from '@/i18n/routing';
@@ -23,9 +25,6 @@ type ProfileRow = Database['public']['Tables']['profiles']['Row'];
 type StopRow = Database['public']['Tables']['delivery_stops']['Row'];
 type ProofRow = Database['public']['Tables']['proofs_of_delivery']['Row'];
 
-async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
 
 export default async function DeliveriesPage({
   params,
@@ -44,36 +43,37 @@ export default async function DeliveriesPage({
 
   if (!ROLES_BY_SURFACE.admin.includes(session.role)) notFound();
 
-  const supabase = await getSupabase();
-
-  const [trips, vehicles, facilities, drivers, stops, proofs, allocated] =
-    await Promise.all([
-      supabase
-        .from('trips')
-        .select('id, run_date, status, vehicle_id, driver_id, notes')
-        .order('run_date', { ascending: false })
-        .limit(30),
-      supabase.from('vehicles').select('id, code, plate_number').eq('is_active', true),
-      supabase.from('facilities').select('id, name_en, name_ar').eq('is_active', true),
-      supabase.from('profiles').select('id, full_name').eq('role', 'DRIVER'),
-      supabase
-        .from('delivery_stops')
-        .select('id, trip_id, sequence, status, facility_id, requisition_id, arrived_at, delivered_at, latitude, longitude'),
-      supabase.from('proofs_of_delivery').select('id, stop_id, recipient_name, meaning, signed_at'),
-      // Allocated requests are the only stops that carry stock, so they are the only
-      // ones the handoff can move. A request already on a run is not offered again.
-      supabase
-        .from('requisitions')
-        .select('id, code, facility_id, status')
-        .eq('status', 'ALLOCATED'),
-    ]);
-
-  const tripList = await asRows<TripRow>(trips);
-  const vehicleList = await asRows<VehicleRow>(vehicles);
-  const facilityList = await asRows<FacilityRow>(facilities);
-  const driverList = await asRows<ProfileRow>(drivers);
-  const stopList = await asRows<StopRow>(stops);
-  const proofList = await asRows<ProofRow>(proofs);
+  const [tripList, vehicleList, facilityList, driverList, stopList, proofList, allocated] =
+    await withUserSession((tx) =>
+      Promise.all([
+        queryRows<TripRow>(
+          tx,
+          sql`select id, run_date, status, vehicle_id, driver_id, notes
+              from trips
+              order by run_date desc
+              limit 30`,
+        ),
+        queryRows<VehicleRow>(tx, sql`select id, code, plate_number from vehicles where is_active`),
+        queryRows<FacilityRow>(tx, sql`select id, name_en, name_ar from facilities where is_active`),
+        queryRows<ProfileRow>(tx, sql`select id, full_name from profiles where role = 'DRIVER'`),
+        queryRows<StopRow>(
+          tx,
+          sql`select id, trip_id, sequence, status, facility_id, requisition_id,
+                     arrived_at, delivered_at, latitude, longitude
+              from delivery_stops`,
+        ),
+        queryRows<ProofRow>(
+          tx,
+          sql`select id, stop_id, recipient_name, meaning, signed_at from proofs_of_delivery`,
+        ),
+        // Allocated requests are the only stops that carry stock, so they are the only
+        // ones the handoff can move. A request already on a run is not offered again.
+        queryRows<{ id: string; code: string; facility_id: string }>(
+          tx,
+          sql`select id, code, facility_id from requisitions where status = 'ALLOCATED'`,
+        ),
+      ]),
+    );
 
   const dispatched = tripList.filter((t) => t.status === 'DISPATCHED').length;
   const active = tripList.filter((t) => t.status === 'IN_TRANSIT').length;
@@ -98,7 +98,7 @@ export default async function DeliveriesPage({
       .map((s) => s.requisition_id)
       .filter((id): id is string => id !== null),
   );
-  const availableRequisitions = ((allocated.data ?? []) as Array<{ id: string; code: string; facility_id: string }>)
+  const availableRequisitions = allocated
     .filter((r) => !onARun.has(r.id))
     .map((r) => ({
       id: r.id,

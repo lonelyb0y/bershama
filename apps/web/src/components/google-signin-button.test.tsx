@@ -4,14 +4,16 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { NextIntlClientProvider } from 'next-intl';
 import messages from '@/i18n/messages/ar.json';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { authClient } from '@/lib/auth-client';
 import { GoogleSignInButton } from './google-signin-button';
 
-vi.mock('@/lib/supabase/client', () => ({ getSupabaseBrowserClient: vi.fn() }));
+vi.mock('@/lib/auth-client', () => ({ authClient: { signIn: { social: vi.fn() } } }));
 
 it('announces a localized Google sign-in failure and lets the user try again', async () => {
-  const signInWithOAuth = vi.fn().mockResolvedValue({ data: null, error: new Error('provider error') });
-  vi.mocked(getSupabaseBrowserClient).mockReturnValue({ auth: { signInWithOAuth } } as never);
+  vi.mocked(authClient.signIn.social).mockResolvedValue({
+    data: null,
+    error: new Error('provider error'),
+  } as never);
   render(
     <NextIntlClientProvider locale="ar" messages={messages}>
       <GoogleSignInButton label={messages.auth.continueWithGoogle} />

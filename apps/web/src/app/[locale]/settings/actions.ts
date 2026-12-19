@@ -26,10 +26,11 @@
  *      restored onto a new device by signing in.
  */
 
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 
-import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
+import { auth } from '@/lib/auth';
+import { getApiClient } from '@/lib/api/rpc';
 import { isLocale } from '@/i18n/routing';
 
 const COOKIE = 'NEXT_LOCALE';
@@ -49,7 +50,7 @@ export async function setLocalePreference(locale: string): Promise<void> {
   // profile is what carries it to another one. A profile write must not be
   // able to fail the choice.
   try {
-    const api = await getSupabaseApi();
+    const api = await getApiClient();
     await api.rpc('update_my_profile', { p_locale: locale });
   } catch {
     // The cookie is already set, and it is the one that decides.
@@ -70,7 +71,7 @@ export async function updateProfile(formData: FormData): Promise<void> {
   const fullNameAr = String(formData.get('fullNameAr') ?? '').trim();
   const phone = String(formData.get('phone') ?? '').trim();
 
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   await api.rpc('update_my_profile', {
     p_full_name: fullName || undefined,
     p_full_name_ar: fullNameAr || undefined,
@@ -88,8 +89,8 @@ export async function updateProfile(formData: FormData): Promise<void> {
  * out of the machine I am sitting at".
  */
 export async function signOutEverywhere(): Promise<void> {
-  const supabase = await getSupabase();
-  await supabase.auth.signOut({ scope: 'others' });
+  // Better Auth keeps this session and revokes every other one for the user.
+  await auth.api.revokeOtherSessions({ headers: await headers() });
 }
 
 /**
@@ -104,7 +105,7 @@ export async function updateNotifications(values: {
   deliveries?: boolean;
   requisitions?: boolean;
 }): Promise<void> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   await api.rpc('update_my_notifications', {
     p_expiry: values.expiry,
     p_deliveries: values.deliveries,

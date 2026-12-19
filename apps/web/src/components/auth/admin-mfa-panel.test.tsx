@@ -5,47 +5,46 @@ import { NextIntlClientProvider } from 'next-intl';
 import { beforeEach, expect, it, vi } from 'vitest';
 import en from '@/i18n/messages/en.json';
 import ar from '@/i18n/messages/ar.json';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { authClient } from '@/lib/auth-client';
 import { AdminMfaPanel } from './admin-mfa-panel';
 
-vi.mock('@/lib/supabase/client', () => ({ getSupabaseBrowserClient: vi.fn() }));
+vi.mock('@/lib/auth-client', () => ({
+  authClient: {
+    getSession: vi.fn(),
+    twoFactor: { enable: vi.fn(), verifyTotp: vi.fn(), disable: vi.fn() },
+  },
+}));
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 
-const assurance = (currentLevel = 'aal1') => ({
-  data: { currentLevel, nextLevel: 'aal2', currentAuthenticationMethods: [] },
+const client = authClient as unknown as {
+  getSession: ReturnType<typeof vi.fn>;
+  twoFactor: {
+    enable: ReturnType<typeof vi.fn>;
+    verifyTotp: ReturnType<typeof vi.fn>;
+    disable: ReturnType<typeof vi.fn>;
+  };
+};
+
+const signedIn = (twoFactorEnabled = false) => ({
+  data: { user: { twoFactorEnabled } },
   error: null,
 });
-const factor = (status = 'verified') => ({
-  id: 'existing-totp', factor_type: 'totp', status,
-  created_at: '2026-01-01', updated_at: '2026-01-01',
-});
-const mfa = {
-  getAuthenticatorAssuranceLevel: vi.fn(),
-  listFactors: vi.fn(),
-  enroll: vi.fn(),
-  unenroll: vi.fn(),
-  challengeAndVerify: vi.fn(),
-};
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(assurance());
-  mfa.listFactors.mockResolvedValue({ data: { all: [], totp: [], phone: [] }, error: null });
-  mfa.enroll.mockResolvedValue({
+  client.getSession.mockResolvedValue(signedIn());
+  client.twoFactor.enable.mockResolvedValue({
     data: {
-      id: 'new-totp', type: 'totp',
-      totp: {
-        secret: '<private-setup-secret>',
-        qr_code: 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
-        uri: 'otpauth://totp/test',
-      },
+      method: 'totp',
+      totpURI:
+        'otpauth://totp/Bershama:admin%40demo.local?secret=JBSWY3DPEHPK3PXP&issuer=Bershama',
+      backupCodes: ['backup-one', 'backup-two'],
     },
     error: null,
   });
-  mfa.challengeAndVerify.mockResolvedValue({ data: {}, error: null });
-  mfa.unenroll.mockResolvedValue({ data: {}, error: null });
-  vi.mocked(getSupabaseBrowserClient).mockReturnValue({ auth: { mfa } } as never);
+  client.twoFactor.verifyTotp.mockResolvedValue({ data: {}, error: null });
+  client.twoFactor.disable.mockResolvedValue({ data: {}, error: null });
 });
 
 function show(locale: 'en' | 'ar' = 'en') {
@@ -56,61 +55,74 @@ function show(locale: 'en' | 'ar' = 'en') {
   );
 }
 
-function existing(status = 'verified') {
-  mfa.listFactors.mockResolvedValue({
-    data: { all: [factor(status)], totp: status === 'verified' ? [factor()] : [], phone: [] },
-    error: null,
-  });
+async function openSetup() {
+  show();
+  await screen.findByRole('button', { name: 'Set up authenticator' });
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText('Password'), 'correct horse');
+  await user.click(screen.getByRole('button', { name: 'Set up authenticator' }));
+  return user;
 }
 
-it('enrolls only on request and displays the QR as an image, never injected SVG', async () => {
-  const { container } = show();
+it('enrolls only on request and shows the secret and recovery codes, never a QR image', async () => {
+  const user = userEvent.setup();
+  show();
   const setup = await screen.findByRole('button', { name: 'Set up authenticator' });
-  expect(mfa.enroll).not.toHaveBeenCalled();
-  await userEvent.setup().click(setup);
-  expect(mfa.enroll).toHaveBeenCalledWith({ factorType: 'totp' });
-  expect(await screen.findByTestId('mfa-setup-secret')).toBeVisible();
-  const qr = screen.getByRole('img', { name: 'Authenticator setup QR code' });
-  expect(qr.getAttribute('src')).toMatch(/^data:image\/svg\+xml;charset=utf-8,%3Csvg/);
-  expect(container.querySelector('svg, script, private-setup-secret')).toBeNull();
+  expect(client.twoFactor.enable).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText('Password'), 'correct horse');
+  await user.click(setup);
+  expect(client.twoFactor.enable).toHaveBeenCalledWith({ password: 'correct horse' });
+  expect(await screen.findByTestId('mfa-setup-secret')).toHaveTextContent('JBSWY3DPEHPK3PXP');
+  expect(screen.getByTestId('mfa-backup-codes')).toHaveTextContent('backup-one');
+  expect(screen.queryByRole('img')).toBeNull();
 });
 
-it('reuses a verified factor and confirms the persisted assurance before success', async () => {
-  existing();
-  mfa.getAuthenticatorAssuranceLevel
-    .mockResolvedValueOnce(assurance())
-    .mockResolvedValue(assurance('aal2'));
+it('requires the password before enrolling', async () => {
   show();
-  const input = await screen.findByRole('textbox', { name: '6-digit authenticator code' });
-  const user = userEvent.setup();
-  await user.type(input, '012345');
-  await user.keyboard('{Enter}');
-  expect(mfa.challengeAndVerify).toHaveBeenCalledWith({ factorId: 'existing-totp', code: '012345' });
-  expect(await screen.findByText('This session is verified. Admin changes are enabled.')).toBeVisible();
-  expect(mfa.enroll).not.toHaveBeenCalled();
-  expect(refresh).toHaveBeenCalledOnce();
-  expect(screen.queryByRole('textbox')).toBeNull();
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Set up authenticator' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Enter your password.');
+  expect(client.twoFactor.enable).not.toHaveBeenCalled();
 });
 
 it('validates six ASCII digits, associates the error, and focuses the code field', async () => {
-  existing();
-  show();
+  const user = await openSetup();
   const input = await screen.findByRole('textbox', { name: '6-digit authenticator code' });
-  const user = userEvent.setup();
   await user.type(input, '123ab');
   await user.click(screen.getByRole('button', { name: 'Verify code' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Enter the 6-digit code from your authenticator.');
   expect(input).toHaveAttribute('aria-invalid', 'true');
   expect(input).toHaveAccessibleDescription(expect.stringContaining('Enter the 6-digit code'));
   expect(input).toHaveFocus();
-  expect(mfa.challengeAndVerify).not.toHaveBeenCalled();
+  expect(client.twoFactor.verifyTotp).not.toHaveBeenCalled();
+});
+
+it('confirms the persisted factor before claiming success', async () => {
+  client.getSession
+    .mockResolvedValueOnce(signedIn())
+    .mockResolvedValue(signedIn(true));
+  const user = await openSetup();
+  await user.type(screen.getByRole('textbox', { name: '6-digit authenticator code' }), '012345');
+  await user.keyboard('{Enter}');
+  expect(client.twoFactor.verifyTotp).toHaveBeenCalledWith({ code: '012345' });
+  expect(await screen.findByText('This session is verified. Admin changes are enabled.')).toBeVisible();
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(screen.queryByTestId('mfa-setup-secret')).toBeNull();
+});
+
+it('does not claim success if the saved session still reports two-factor off', async () => {
+  const user = await openSetup();
+  await user.type(screen.getByRole('textbox', { name: '6-digit authenticator code' }), '123456');
+  await user.click(screen.getByRole('button', { name: 'Verify code' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The code was accepted, but this session was not upgraded');
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 it('keeps setup available after a verification failure without exposing raw SDK errors', async () => {
-  mfa.challengeAndVerify.mockResolvedValue({ data: null, error: new Error('secret token should not render') });
-  show();
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Set up authenticator' }));
+  client.twoFactor.verifyTotp.mockResolvedValue({
+    data: null,
+    error: new Error('secret token should not render'),
+  });
+  const user = await openSetup();
   await user.type(screen.getByRole('textbox', { name: '6-digit authenticator code' }), '123456');
   await user.click(screen.getByRole('button', { name: 'Verify code' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not verify the code');
@@ -120,64 +132,32 @@ it('keeps setup available after a verification failure without exposing raw SDK 
   expect(refresh).not.toHaveBeenCalled();
 });
 
-it('does not claim success if the saved session is still aal1', async () => {
-  existing();
-  show();
-  const user = userEvent.setup();
-  await user.type(await screen.findByRole('textbox', { name: '6-digit authenticator code' }), '123456');
-  await user.click(screen.getByRole('button', { name: 'Verify code' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('The code was accepted, but this session was not upgraded');
-  expect(refresh).not.toHaveBeenCalled();
-});
-
-it('offers a fresh start when a previous setup was never verified', async () => {
-  existing('unverified');
-  show();
-  const user = userEvent.setup();
-  // The code form stays for a secret that was saved; Start over is for one that was not.
-  expect(await screen.findByRole('textbox', { name: '6-digit authenticator code' })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Start over' }));
-  expect(mfa.unenroll).toHaveBeenCalledWith({ factorId: 'existing-totp' });
-  expect(await screen.findByRole('button', { name: 'Set up authenticator' })).toBeInTheDocument();
-  expect(screen.queryByRole('textbox')).toBeNull();
-});
-
-it('clears the setup secret after successful enrollment verification', async () => {
-  mfa.getAuthenticatorAssuranceLevel
-    .mockResolvedValueOnce(assurance())
-    .mockResolvedValue(assurance('aal2'));
-  show();
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Set up authenticator' }));
-  await user.type(screen.getByRole('textbox', { name: '6-digit authenticator code' }), '123456');
-  await user.click(screen.getByRole('button', { name: 'Verify code' }));
-  expect(await screen.findByText('This session is verified. Admin changes are enabled.')).toBeVisible();
-  expect(screen.queryByTestId('mfa-setup-secret')).toBeNull();
-  expect(screen.queryByRole('img')).toBeNull();
-  expect(mfa.challengeAndVerify).toHaveBeenCalledWith({ factorId: 'new-totp', code: '123456' });
-});
-
-it('detects aal2 on reload without enrollment or showing setup material', async () => {
-  mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(assurance('aal2'));
+it('detects an enabled account on reload without enrollment', async () => {
+  client.getSession.mockResolvedValue(signedIn(true));
   show();
   expect(await screen.findByText('This session is verified. Admin changes are enabled.')).toBeVisible();
-  expect(mfa.enroll).not.toHaveBeenCalled();
-  expect(screen.queryByRole('textbox')).toBeNull();
-  expect(screen.queryByRole('img')).toBeNull();
+  expect(client.twoFactor.enable).not.toHaveBeenCalled();
 });
 
-it('can continue an unverified factor after reload instead of enrolling again', async () => {
-  existing('unverified');
+it('turns two-factor off only with the password', async () => {
+  client.getSession.mockResolvedValue(signedIn(true));
   show();
-  expect(await screen.findByRole('textbox', { name: '6-digit authenticator code' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Set up authenticator' })).toBeNull();
-  expect(mfa.enroll).not.toHaveBeenCalled();
+  await screen.findByText('This session is verified. Admin changes are enabled.');
+  const user = userEvent.setup();
+  const off = screen.getByRole('button', { name: 'Turn off two-step verification' });
+  await user.click(off);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Enter your password.');
+  expect(client.twoFactor.disable).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText('Password'), 'correct horse');
+  await user.click(off);
+  expect(client.twoFactor.disable).toHaveBeenCalledWith({ password: 'correct horse' });
 });
 
 it('announces a localized Arabic enrollment error and allows retry', async () => {
-  mfa.enroll.mockRejectedValue(new Error('network unavailable'));
-  show('ar');
+  client.twoFactor.enable.mockResolvedValue({ data: null, error: new Error('network unavailable') });
   const user = userEvent.setup();
+  show('ar');
+  await user.type(await screen.findByLabelText('كلمة المرور'), 'correct horse');
   const button = await screen.findByRole('button', { name: 'إعداد تطبيق المصادقة' });
   await user.click(button);
   expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر إعداد تطبيق المصادقة. حاول مرة أخرى.');
@@ -186,21 +166,22 @@ it('announces a localized Arabic enrollment error and allows retry', async () =>
 
 it('disables duplicate enrollment while the request is in flight', async () => {
   let resolve!: (value: unknown) => void;
-  mfa.enroll.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-  show();
+  client.twoFactor.enable.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Set up authenticator' }));
+  show();
+  await user.type(await screen.findByLabelText('Password'), 'correct horse');
+  await user.click(screen.getByRole('button', { name: 'Set up authenticator' }));
   expect(screen.getByRole('button', { name: 'Working…' })).toBeDisabled();
   await act(async () => { resolve({ data: null, error: new Error('failed') }); });
   expect(await screen.findByRole('alert')).toBeVisible();
 });
 
-it('announces an assurance load failure and retries without enrolling blindly', async () => {
-  mfa.getAuthenticatorAssuranceLevel.mockResolvedValueOnce({ data: null, error: new Error('expired') });
+it('announces a session load failure and retries without enrolling blindly', async () => {
+  client.getSession.mockResolvedValueOnce({ data: null, error: new Error('expired') });
   show();
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not check session security');
-  mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(assurance());
+  client.getSession.mockResolvedValue(signedIn());
   await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Set up authenticator' })).toBeEnabled());
-  expect(mfa.enroll).not.toHaveBeenCalled();
+  expect(client.twoFactor.enable).not.toHaveBeenCalled();
 });

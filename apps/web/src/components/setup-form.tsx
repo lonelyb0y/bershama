@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { provisionTenantAction } from '@/lib/auth-actions';
 
 /**
  * Finish setting up an account that exists but has no organisation.
@@ -13,44 +13,34 @@ import { getSupabaseBrowserClient } from '@/lib/supabase/client';
  * `api.provision_tenant()` is normally called by the signup form, in the same submission
  * that creates the auth account. Three things can interrupt that:
  *
- *   - the tab closed between the email confirmation and the provisioning call;
- *   - email confirmation is on, so `signUp` returned no session and the call could not
+ *   - the tab closed between the sign-up and the provisioning call;
+ *   - email confirmation is on, so sign-up returned no session and the call could not
  *     happen yet;
  *   - provisioning failed for a transient reason and the user retried the form.
  *
- * In every case the result is the same: an `auth.users` row, no `profiles` row. Such a
+ * In every case the result is the same: a Better Auth user row, no `profiles` row. Such a
  * user reads nothing at all, and `getSession()` returns null, so every authenticated route
  * redirects them to /login with no way to tell that they are already half-made.
  *
- * ## Why no organisation name is asked for here
+ * ## Why the full name is prefilled but the organisation name is not
  *
- * Because it is asked for on the signup page and passed through the signup metadata, so a
- * user arriving here already told us. Re-asking would be a second chance to disagree with
- * themselves, and this route has to work for someone who no longer remembers what they
- * typed. So it reads the name back out of `user_metadata` and falls back to a generic
- * one only when it is genuinely absent.
+ * Better Auth keeps the person's name, so the setup page passes it in and we do not ask
+ * twice. The organisation name has no field in the auth user, so it has to be asked here.
  */
-export function SetupForm({ locale }: { locale: string }) {
+export function SetupForm({
+  locale,
+  initialFullName = '',
+}: {
+  locale: string;
+  initialFullName?: string;
+}) {
   const t = useTranslations('setup');
   const router = useRouter();
-  const supabase = getSupabaseBrowserClient();
 
-  const [orgName, setOrgName] = useState<string | null>(null);
-  const [fullName, setFullName] = useState<string>('');
+  const [orgName, setOrgName] = useState('');
+  const [fullName, setFullName] = useState(initialFullName);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
-
-  // Read back what the signup form recorded. Runs once, on mount.
-  const [loaded, setLoaded] = useState(false);
-  if (!loaded) {
-    setLoaded(true);
-    void (async () => {
-      const { data } = await supabase.auth.getUser();
-      const meta = data.user?.user_metadata ?? {};
-      setOrgName(meta.org_name ?? '');
-      setFullName(meta.full_name ?? '');
-    })();
-  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,20 +48,18 @@ export function SetupForm({ locale }: { locale: string }) {
     setIsPending(true);
 
     try {
-      const { error: rpcError } = await supabase.rpc('provision_tenant', {
-        p_org_name: orgName,
-        p_full_name: fullName,
-        p_country_code: 'EG',
-        p_timezone: 'Africa/Cairo',
-      });
+      const result = await provisionTenantAction({ orgName, fullName });
 
-      if (rpcError) {
-        // The overwhelmingly likely cause is that this account already belongs to an
-        // organisation -- which means setup is done and something else sent them here.
-        // Saying so, and sending them onward, beats a generic failure they cannot act on.
-        if (/already belongs/i.test(rpcError.message)) {
+      if (!result.ok) {
+        // "Already belongs" means setup is done and something else sent them here;
+        // sending them onward beats a generic failure they cannot act on.
+        if (result.reason === 'already') {
           router.push(`/${locale}/admin`);
           router.refresh();
+          return;
+        }
+        if (result.reason === 'signed-out') {
+          router.push(`/${locale}/login`);
           return;
         }
         setError(t('provisionFailed'));
@@ -98,7 +86,7 @@ export function SetupForm({ locale }: { locale: string }) {
         </label>
         <input placeholder=" "
           id="setup-org"
-          value={orgName ?? ''}
+          value={orgName}
           onChange={(e) => setOrgName(e.target.value)}
           required
           minLength={2}
@@ -138,7 +126,7 @@ export function SetupForm({ locale }: { locale: string }) {
 
       <button
         type="submit"
-        disabled={isPending || orgName === null}
+        disabled={isPending || orgName.trim().length < 2}
         data-testid="setup-submit"
         className="w-full rounded-lg bg-[var(--color-brand-600)] px-4 py-3 text-sm font-medium text-white disabled:opacity-60"
       >

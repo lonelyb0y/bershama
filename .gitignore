@@ -57,6 +57,7 @@ __pycache__/
 
 # Vercel CLI token, used only to link and deploy. Never commit it.
 .vercel-token
+.vercel.token
 .vercel
 .env*
 # npm wrote this when the global vercel install failed. The project is pnpm;
@@ -77,3 +78,4 @@ apps/web/CLAUDE.md
 # Generated at build time (npm run build:register) so it is never stale in git.
 apps/web/data/
 backups/
+.neon

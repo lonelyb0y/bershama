@@ -2,12 +2,15 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const { getSession, from, notFound } = vi.hoisted(() => ({
-  getSession: vi.fn(), from: vi.fn(),
+const { getSession, queryRows, notFound } = vi.hoisted(() => ({
+  getSession: vi.fn(), queryRows: vi.fn(),
   notFound: vi.fn(() => { throw new Error('NOT_FOUND'); }),
 }));
 vi.mock('@/lib/session', () => ({ getSession }));
-vi.mock('@/lib/supabase/server', () => ({ getSupabase: async () => ({ from }) }));
+vi.mock('@/lib/data', () => ({
+  withUserSession: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+  queryRows,
+}));
 vi.mock('next/navigation', () => ({ notFound }));
 vi.mock('next-intl/server', () => ({
   setRequestLocale: vi.fn(), getTranslations: async () => (key: string) => key,
@@ -35,6 +38,7 @@ import PharmacyRequisitionPage from './page';
 
 const session = { role: 'PHARMACY_MANAGER', tenantId: 'tenant-a', userId: 'requester' };
 let request: Record<string, unknown>;
+const queried: string[] = [];
 let tables: Record<string, Record<string, unknown>[]>;
 
 beforeEach(() => {
@@ -55,21 +59,32 @@ beforeEach(() => {
     }],
     facilities: [{ id: 'pharmacy', tenant_id: 'tenant-a', name_en: 'Pharmacy A', name_ar: 'صيدلية' }],
   };
-  from.mockImplementation((table: string) => {
-    const filters: Record<string, unknown> = {};
-    const result = () => ({
-      data: (tables[table] ?? []).filter((row) =>
-        Object.entries(filters).every(([key, value]) => row[key] === value),
-      ), error: null,
-    });
-    const query = {
-      select: () => query,
-      eq: (key: string, value: unknown) => { filters[key] = value; return query; },
-      maybeSingle: async () => ({ ...result(), data: result().data[0] ?? null }),
-      then: (resolve: (value: ReturnType<typeof result>) => unknown) => Promise.resolve(result()).then(resolve),
-    };
-    return query;
-  });
+  // The reads are SQL now: the literal chunks name the table, and the bound
+  // parameters carry tenant + the row id. Mirrors the statements in the page.
+  queried.length = 0;
+  queryRows.mockImplementation(
+    async (_tx: unknown, query: { queryChunks: Array<{ value: unknown }> }) => {
+      const text = query.queryChunks
+        .filter((chunk) => Array.isArray(chunk.value))
+        .map((chunk) => (chunk.value as string[]).join(''))
+        .join(' ');
+      const params = query.queryChunks
+        .filter((chunk) => !Array.isArray(chunk.value))
+        .map((chunk) => String(chunk));
+      const table = ['requisition_lines', 'requisitions', 'products', 'facilities'].find(
+        (name) => text.includes(`from ${name}`),
+      );
+      queried.push(table ?? '');
+      const [tenantId, value] = params;
+      return (tables[table ?? ''] ?? [])
+        .filter(
+          (row) =>
+            row.tenant_id === tenantId &&
+            (value === undefined || row.id === value || row.requisition_id === value),
+        )
+        .slice(0, text.includes('limit 1') ? 1 : undefined);
+    },
+  );
 });
 afterEach(cleanup);
 
@@ -81,14 +96,14 @@ it.each([null, { ...session, role: 'DRIVER' }, { ...session, role: 'ANALYST' }])
   'denies an absent or wrong-role session before querying (%j)', async (identity) => {
     getSession.mockResolvedValue(identity);
     await expect(page()).rejects.toThrow('NOT_FOUND');
-    expect(from).not.toHaveBeenCalled();
+    expect(queryRows).not.toHaveBeenCalled();
   },
 );
 
 it('denies another tenant request even when its ID is known', async () => {
   request.tenant_id = 'tenant-b';
   await expect(page()).rejects.toThrow('NOT_FOUND');
-  expect(from.mock.calls.map(([table]) => table)).toEqual(['requisitions']);
+  expect(queried).toEqual(['requisitions']);
 });
 
 it('loads a request directly, shows its real lines and offers draft submission without approval', async () => {

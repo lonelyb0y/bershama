@@ -1,4 +1,6 @@
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import type { Locale } from '@/i18n/routing';
 import type { AuditLogEntry } from '@/lib/types';
 
@@ -24,7 +26,6 @@ export async function labelEntities(
   entries: AuditLogEntry[],
   locale: Locale,
 ): Promise<Map<string, string>> {
-  const supabase = await getSupabase();
   const labels = new Map<string, string>();
 
   // entity_type is the table name, so the two agree by construction; the map is
@@ -35,22 +36,32 @@ export async function labelEntities(
     (ids: string[]) => Promise<Array<{ id: string; label: string }>>
   > = {
     facilities: async (ids) => {
-      const { data } = await supabase
-        .from('facilities')
-        .select('id, name_en, name_ar, code')
-        .in('id', ids);
-      return (data ?? []).map((f) => ({
+      const rows = await withUserSession((tx) =>
+        queryRows<{ id: string; name_en: string; name_ar: string | null; code: string }>(
+          tx,
+          sql`select id, name_en, name_ar, code from facilities where id in (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
+        ),
+      );
+      return rows.map((f) => ({
         id: f.id,
         label: pick(f.name_ar, f.name_en, f.code, locale),
       }));
     },
 
     storage_locations: async (ids) => {
-      const { data } = await supabase
-        .from('storage_locations')
-        .select('id, code, name_en, name_ar')
-        .in('id', ids);
-      return (data ?? []).map((l) => ({
+      const rows = await withUserSession((tx) =>
+        queryRows<{ id: string; code: string; name_en: string; name_ar: string | null }>(
+          tx,
+          sql`select id, code, name_en, name_ar from storage_locations where id in (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
+        ),
+      );
+      return rows.map((l) => ({
         id: l.id,
         // A location is identified on a shelf by its code, so the code leads
         // even in Arabic: AMB-A1 is what gets written on paper.
@@ -59,11 +70,16 @@ export async function labelEntities(
     },
 
     products: async (ids) => {
-      const { data } = await supabase
-        .from('products')
-        .select('id, name_en, name_ar, sku')
-        .in('id', ids);
-      return (data ?? []).map((p) => ({
+      const rows = await withUserSession((tx) =>
+        queryRows<{ id: string; name_en: string; name_ar: string | null; sku: string }>(
+          tx,
+          sql`select id, name_en, name_ar, sku from products where id in (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )})`,
+        ),
+      );
+      return rows.map((p) => ({
         id: p.id,
         label: pick(p.name_ar, p.name_en, p.sku, locale),
       }));

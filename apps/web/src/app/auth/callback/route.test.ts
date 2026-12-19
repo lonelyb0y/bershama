@@ -1,29 +1,27 @@
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { auth } from '@/lib/auth';
+import { getSession } from '@/lib/session';
 import { GET } from './route';
 
-vi.mock('@/lib/supabase/server', () => ({ createSupabaseServerClient: vi.fn() }));
+vi.mock('@/lib/auth', () => ({ auth: { api: { getSession: vi.fn() } } }));
+vi.mock('@/lib/session', () => ({
+  getSession: vi.fn(),
+  // The route re-exports this from roles.ts; the mock only needs the mapping.
+  homeRouteForRole: (role: string) =>
+    role === 'DRIVER' ? '/driver' : role === 'PHARMACY_MANAGER' ? '/pharmacy' : '/admin',
+}));
 vi.mock('next-intl/navigation', () => ({ createNavigation: () => ({}) }));
 
-const query = vi.fn();
-
 beforeEach(() => {
-  vi.resetAllMocks();
-  query.mockResolvedValue({ data: { role: 'DRIVER', is_active: true }, error: null });
-  vi.mocked(createSupabaseServerClient).mockResolvedValue({
-    auth: {
-      exchangeCodeForSession: async () => ({ error: null }),
-      getUser: async () => ({ data: { user: { id: 'courier' } }, error: null }),
-    },
-    from: () => ({ select: () => ({ eq: () => ({ single: query, maybeSingle: query }) }) }),
-  } as never);
+  vi.clearAllMocks();
+  vi.mocked(getSession).mockResolvedValue({ role: 'DRIVER' } as never);
+  vi.mocked(auth.api.getSession).mockResolvedValue(null);
 });
 
-async function destination(next: string, code = 'fixture') {
+async function destination(next: string) {
   const url = new URL('https://bershama.invalid/auth/callback');
   url.searchParams.set('next', next);
-  if (code) url.searchParams.set('code', code);
   const response = await GET(new NextRequest(url));
   return new URL(response.headers.get('location')!).pathname;
 }
@@ -34,20 +32,21 @@ describe('OAuth callback navigation', () => {
   });
 
   it('routes a verified new account to localized setup rather than back to login', async () => {
-    query.mockResolvedValue({ data: null, error: null });
+    vi.mocked(getSession).mockResolvedValue(null);
+    vi.mocked(auth.api.getSession).mockResolvedValue({ user: { id: 'new' } } as never);
     expect(await destination('/ar')).toBe('/ar/setup');
   });
 
-  it('returns an inactive account to login', async () => {
-    query.mockResolvedValue({ data: { role: 'DRIVER', is_active: false }, error: null });
-    expect(await destination('/ar/driver')).toBe('/ar/login');
+  it('returns a visitor with no session at all to login', async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    expect(await destination('/ar')).toBe('/ar/login');
   });
 
   it('keeps a valid authenticated destination', async () => {
     expect(await destination('/ar/settings')).toBe('/ar/settings');
   });
 
-  it('only uses a supported locale when redirecting a callback with no code', async () => {
-    expect(await destination('/fr/login', '')).toBe('/en/login');
+  it('only uses a supported locale when redirecting', async () => {
+    expect(await destination('/fr/login')).toBe('/en/driver');
   });
 });

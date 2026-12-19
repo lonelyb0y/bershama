@@ -14,7 +14,6 @@ import {
   writeOffStock,
   adjustStock,
 } from './inventory';
-import { API_PROFILE_HEADERS } from '@/lib/supabase/api-schema';
 
 /**
  * A stub client that records what it was called with.
@@ -41,6 +40,15 @@ function stub(result: { data?: unknown; error?: unknown }) {
       calls.push({ fn, args });
       return { data: result.data ?? null, error: result.error ?? null };
     },
+    async rows(fn: string, args: Record<string, unknown> = {}) {
+      calls.push({ fn, args });
+      const data = Array.isArray(result.data)
+        ? result.data
+        : result.data == null
+          ? null
+          : [result.data];
+      return { data, error: result.error ?? null };
+    },
   };
 
   // Cast, and deliberately: the wrappers now take the concrete api-schema client
@@ -63,23 +71,6 @@ const IDS = {
 };
 
 describe('addressing the api schema', () => {
-  // This used to assert one `.schema('api')` per call, which was correct while
-  // supabase-js's path form was the only option. It is not any more: on this
-  // project `.schema('api')` is a 404, so the wrappers no longer address the
-  // schema at all and the client arrives already profiled.
-  //
-  // The assertion that matters now is the header contract, because that is what
-  // decides whether any of these calls reaches the database.
-  it('routes to the api schema with both profile headers', () => {
-    // Both, not one. `Accept-Profile` selects the schema for the response and
-    // `Content-Profile` for the request body; a PostgREST call needs both, and
-    // setting only one produces a 406 that looks like "schema not exposed".
-    expect(API_PROFILE_HEADERS).toEqual({
-      'Accept-Profile': 'api',
-      'Content-Profile': 'api',
-    });
-  });
-
   it('does not address the schema from the wrappers', async () => {
     // The Client contract has no `schema()` method at all, so a call site that
     // reached for it would not compile. Verified here as a runtime assertion

@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { RequisitionQueue } from '@/components/inventory/requisition-queue';
@@ -17,9 +19,6 @@ type RequisitionLineRow = Database['public']['Tables']['requisition_lines']['Row
 type ProductRow = Database['public']['Tables']['products']['Row'];
 type FacilityRow = Database['public']['Tables']['facilities']['Row'];
 
-async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
 
 export default async function RequisitionsPage({
   params,
@@ -40,23 +39,32 @@ export default async function RequisitionsPage({
 
   const canApprove = session.role === 'TENANT_ADMIN' || session.role === 'WAREHOUSE_MANAGER';
 
-  const supabase = await getSupabase();
-
-  const [reqs, lines, products, facilities] = await Promise.all([
-    supabase
-      .from('requisitions')
-      .select('id, code, facility_id, status, justification, requested_at, decided_at, requested_by')
-      .order('requested_at', { ascending: false })
-      .limit(50),
-    supabase.from('requisition_lines').select('id, requisition_id, product_id, qty_requested, qty_allocated').limit(200),
-    supabase.from('products').select('id, name_en, name_ar, sku').eq('is_active', true),
-    supabase.from('facilities').select('id, name_en, name_ar, code, kind').eq('is_active', true),
-  ]);
-
-  const reqList = await asRows<RequisitionRow>(reqs);
-  const lineList = await asRows<RequisitionLineRow>(lines);
-  const productList = await asRows<ProductRow>(products);
-  const facilityList = await asRows<FacilityRow>(facilities);
+  const [reqList, lineList, productList, facilityList] = await withUserSession((tx) =>
+    Promise.all([
+      queryRows<RequisitionRow>(
+        tx,
+        sql`select id, code, facility_id, status, justification, requested_at, decided_at,
+                   requested_by
+            from requisitions
+            order by requested_at desc
+            limit 50`,
+      ),
+      queryRows<RequisitionLineRow>(
+        tx,
+        sql`select id, requisition_id, product_id, qty_requested, qty_allocated
+            from requisition_lines
+            limit 200`,
+      ),
+      queryRows<ProductRow>(
+        tx,
+        sql`select id, name_en, name_ar, sku from products where is_active`,
+      ),
+      queryRows<FacilityRow>(
+        tx,
+        sql`select id, name_en, name_ar, code, kind from facilities where is_active`,
+      ),
+    ]),
+  );
 
   const productName = new Map(
     productList.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),

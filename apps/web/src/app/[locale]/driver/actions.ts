@@ -19,7 +19,11 @@
 
 import { revalidatePath } from 'next/cache';
 
-import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { getApiClient } from '@/lib/api/rpc';
+import { queryRows, withUserSession } from '@/lib/data';
+import { getProofPhotoPutUrl, isProofPhotoKeyFor } from '@/lib/r2';
 import { getSession } from '@/lib/session';
 import { OK, translateDbError, type DeliveryActionResult } from '@/lib/delivery/errors';
 
@@ -35,10 +39,20 @@ import { OK, translateDbError, type DeliveryActionResult } from '@/lib/delivery/
 async function stopReached(stopId: string, statuses: string[]): Promise<boolean> {
   const session = await getSession();
   if (!session) return false;
-  const db = await getSupabase();
-  const { data } = await db.from('delivery_stops').select('status, trip_id').eq('id', stopId).maybeSingle();
-  if (data === null || !statuses.includes(data.status)) return false;
-  const { data: trip } = await db.from('trips').select('driver_id').eq('id', data.trip_id).maybeSingle();
+  const { stop, trip } = await withUserSession(async (tx) => {
+    const [stop] = await queryRows<{ status: string; trip_id: string }>(
+      tx,
+      sql`select status, trip_id from delivery_stops where id = ${stopId} limit 1`,
+    );
+    const [trip] = stop
+      ? await queryRows<{ driver_id: string | null }>(
+          tx,
+          sql`select driver_id from trips where id = ${stop.trip_id} limit 1`,
+        )
+      : [];
+    return { stop, trip };
+  });
+  if (!stop || !statuses.includes(stop.status)) return false;
   return trip?.driver_id === session.userId;
 }
 
@@ -46,7 +60,7 @@ export async function startTripAction(
   _prev: DeliveryActionResult,
   formData: FormData,
 ): Promise<DeliveryActionResult> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('start_trip', {
     p_trip_id: String(formData.get('trip_id') ?? ''),
   });
@@ -70,7 +84,7 @@ export async function arriveAtStopAction(
   const lng = String(formData.get('longitude') ?? '');
   const stopId = String(formData.get('stop_id') ?? '');
 
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('arrive_at_stop', {
     p_stop_id: stopId,
     ...(lat === '' ? {} : { p_latitude: Number(lat) }),
@@ -99,14 +113,27 @@ export async function completeStopAction(
   const lat = String(formData.get('latitude') ?? '');
   const lng = String(formData.get('longitude') ?? '');
 
-  const api = await getSupabaseApi();
+  // A key-shaped photo_url must be the R2 key this server minted for this
+  // stop (lib/r2.ts); anything else key-shaped is dropped, never stored, so a
+  // client cannot attach another tenant's object to its proof. Legacy full
+  // URLs predate R2 keys and are stored as before. Dropping rather than
+  // refusing keeps the delivery evidence itself recordable when a photo
+  // upload went wrong.
   const stopId = String(formData.get('stop_id') ?? '');
+  let storedPhotoUrl = photoUrl;
+  if (photoUrl !== '' && !photoUrl.includes('://')) {
+    const session = await getSession();
+    storedPhotoUrl =
+      session && isProofPhotoKeyFor(photoUrl, session.tenantId, stopId) ? photoUrl : '';
+  }
+
+  const api = await getApiClient();
   const { error } = await api.rpc('complete_stop', {
     p_stop_id: stopId,
     p_recipient_name: String(formData.get('recipient_name') ?? ''),
     p_meaning: String(formData.get('meaning') ?? ''),
     ...(signature === '' ? {} : { p_signature_data: signature }),
-    ...(photoUrl === '' ? {} : { p_photo_url: photoUrl }),
+    ...(storedPhotoUrl === '' ? {} : { p_photo_url: storedPhotoUrl }),
     // Stable per handset, not per request: it is what makes two signatures from the
     // same device recognisable later.
     ...(deviceId === '' ? {} : { p_device_id: deviceId }),
@@ -127,11 +154,25 @@ export async function completeStopAction(
   return OK;
 }
 
+/**
+ * Upload URL for this stop's proof photo, minted only for the driver assigned
+ * to its trip (getProofPhotoPutUrl in lib/r2.ts). The browser PUTs the file
+ * straight to R2 with the returned URL, then submits the returned key as the
+ * form's photo_url -- which completeStopAction validates before storing. No
+ * file input calls this yet; see docs/auth-rewrite/phase-5-storage.md.
+ */
+export async function requestProofPhotoUploadAction(
+  stopId: string,
+  contentType: string,
+): Promise<{ url: string; key: string } | null> {
+  return getProofPhotoPutUrl(stopId, contentType);
+}
+
 export async function failStopAction(
   _prev: DeliveryActionResult,
   formData: FormData,
 ): Promise<DeliveryActionResult> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const stopId = String(formData.get('stop_id') ?? '');
   const { error } = await api.rpc('fail_stop', {
     p_stop_id: stopId,
@@ -159,7 +200,7 @@ export async function returnStopAction(
   _prev: DeliveryActionResult,
   formData: FormData,
 ): Promise<DeliveryActionResult> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('return_stop', {
     p_stop_id: String(formData.get('stop_id') ?? ''),
     p_reason: String(formData.get('reason') ?? ''),
@@ -175,7 +216,7 @@ export async function completeTripAction(
   _prev: DeliveryActionResult,
   formData: FormData,
 ): Promise<DeliveryActionResult> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('complete_trip', {
     p_trip_id: String(formData.get('trip_id') ?? ''),
   });

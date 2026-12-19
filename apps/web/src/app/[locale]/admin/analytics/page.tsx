@@ -1,6 +1,8 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { formatMoney, formatQuantity, daysToExpiry } from '@/lib/format';
@@ -14,9 +16,6 @@ type BatchRow = Database['public']['Tables']['batches']['Row'];
 type ProductRow = Database['public']['Tables']['products']['Row'];
 type LedgerRow = Database['public']['Tables']['stock_ledger']['Row'];
 
-async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
 
 export default async function AnalyticsPage({
   params,
@@ -34,31 +33,29 @@ export default async function AnalyticsPage({
 
   if (!ROLES_BY_SURFACE.admin.includes(session.role)) return null;
 
-  const supabase = await getSupabase();
   const { range: rangeParam } = await searchParams;
   const range = rangeParam === '7d' ? 7 : rangeParam === '90d' ? 90 : 30;
 
   const today = new Date();
   const startDate = new Date(today.getTime() - range * 86_400_000).toISOString().slice(0, 10);
 
-  const [balances, batches, products, ledger] = await Promise.all([
-    supabase.from('stock_balances').select('product_id, batch_id, qty_on_hand'),
-    supabase
-      .from('batches')
-      .select('id, product_id, unit_cost_minor, status, expiry_date')
-      .is('deleted_at', null),
-    supabase.from('products').select('id, sku, name_en, name_ar, form, is_active'),
-    supabase
-      .from('stock_ledger')
-      .select('product_id, qty_delta, unit_cost_minor, occurred_at')
-      .lt('qty_delta', 0)
-      .gte('occurred_at', startDate),
-  ]);
-
-  const balanceRows = await asRows<BalanceRow>(balances);
-  const batchRows = await asRows<BatchRow>(batches);
-  const productRows = await asRows<ProductRow>(products);
-  const ledgerRows = await asRows<LedgerRow>(ledger);
+  const [balanceRows, batchRows, productRows, ledgerRows] = await withUserSession((tx) =>
+    Promise.all([
+      queryRows<BalanceRow>(tx, sql`select product_id, batch_id, qty_on_hand from stock_balances`),
+      queryRows<BatchRow>(
+        tx,
+        sql`select id, product_id, unit_cost_minor, status, expiry_date
+            from batches where deleted_at is null`,
+      ),
+      queryRows<ProductRow>(tx, sql`select id, sku, name_en, name_ar, form, is_active from products`),
+      queryRows<LedgerRow>(
+        tx,
+        sql`select product_id, qty_delta, unit_cost_minor, occurred_at
+            from stock_ledger
+            where qty_delta < 0 and occurred_at >= ${startDate}`,
+      ),
+    ]),
+  );
 
   const productName = new Map(
     productRows.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),

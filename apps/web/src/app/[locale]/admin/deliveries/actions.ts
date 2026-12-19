@@ -16,14 +16,14 @@
 
 import { revalidatePath } from 'next/cache';
 
-import { getSupabaseApi } from '@/lib/supabase/server';
+import { getApiClient } from '@/lib/api/rpc';
 import { OK, translateDbError, type DeliveryActionResult } from '@/lib/delivery/errors';
 
 export async function createVehicleAction(
   _prev: DeliveryActionResult,
   formData: FormData,
 ): Promise<DeliveryActionResult> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('create_vehicle', {
     p_code: String(formData.get('code') ?? ''),
     p_description: String(formData.get('description') ?? ''),
@@ -44,7 +44,7 @@ export async function createTripAction(
   // empty picker is null rather than a uuid cast error the form cannot explain.
   const vehicleId = String(formData.get('vehicle_id') ?? '');
 
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('create_trip', {
     p_run_date: String(formData.get('run_date') ?? ''),
     // Omitted rather than null when absent: the generated type marks a DEFAULT NULL
@@ -65,7 +65,7 @@ export async function addStopAction(
 ): Promise<DeliveryActionResult> {
   const requisitionId = String(formData.get('requisition_id') ?? '');
 
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('add_trip_stop', {
     p_trip_id: String(formData.get('trip_id') ?? ''),
     p_facility_id: String(formData.get('facility_id') ?? ''),
@@ -82,7 +82,7 @@ export async function dispatchTripAction(
   _prev: DeliveryActionResult,
   formData: FormData,
 ): Promise<DeliveryActionResult> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('dispatch_trip', {
     p_trip_id: String(formData.get('trip_id') ?? ''),
     p_driver_id: String(formData.get('driver_id') ?? ''),
@@ -106,7 +106,7 @@ export async function handoffTripAction(
   _prev: DeliveryActionResult,
   formData: FormData,
 ): Promise<DeliveryActionResult> {
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('handoff_trip', {
     p_trip_id: String(formData.get('trip_id') ?? ''),
   });

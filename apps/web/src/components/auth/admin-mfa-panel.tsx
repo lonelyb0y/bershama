@@ -3,10 +3,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import type { Factor } from '@supabase/supabase-js';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { authClient } from '@/lib/auth-client';
 
-type MfaError = 'loadError' | 'enrollError' | 'verifyError' | 'sessionError' | 'codeError';
+type MfaError =
+  | 'loadError'
+  | 'enrollError'
+  | 'verifyError'
+  | 'sessionError'
+  | 'codeError'
+  | 'passwordError'
+  | 'disableError';
 const buttonClass = 'rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-[var(--primary-foreground)] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2';
 
 export function AdminMfaPanel() {
@@ -14,9 +20,10 @@ export function AdminMfaPanel() {
   const router = useRouter();
   const [status, setStatus] = useState<'loading' | 'ready' | 'verified' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
-  const [factorId, setFactorId] = useState<string | null>(null);
-  const [factorState, setFactorState] = useState<'verified' | 'unverified' | null>(null);
-  const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
+  const [enabled, setEnabled] = useState(false);
+  // Setup material stays in memory only. It is shown once and never persisted client-side.
+  const [setup, setSetup] = useState<{ uri: string; secret: string; backupCodes: string[] } | null>(null);
+  const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<MfaError | null>(null);
@@ -26,21 +33,11 @@ export function AdminMfaPanel() {
     let cancelled = false;
     async function load() {
       try {
-        const { mfa } = getSupabaseBrowserClient().auth;
-        const [assurance, factors] = await Promise.all([
-          mfa.getAuthenticatorAssuranceLevel(),
-          mfa.listFactors(),
-        ]);
-        if (assurance.error || factors.error || !assurance.data?.currentLevel || !factors.data) {
-          throw new Error('MFA status unavailable');
-        }
+        const { data, error: sessionError } = await authClient.getSession();
+        if (sessionError || !data) throw new Error('MFA status unavailable');
         if (cancelled) return;
-        const factor = factors.data.totp[0] ?? factors.data.all.find(
-          (item: Factor) => item.factor_type === 'totp' && item.status === 'unverified',
-        );
-        setFactorId(factor?.id ?? null);
-        setFactorState(factor ? (factor.status === 'verified' ? 'verified' : 'unverified') : null);
-        setStatus(assurance.data.currentLevel === 'aal2' ? 'verified' : 'ready');
+        setEnabled(!!data.user.twoFactorEnabled);
+        setStatus(data.user.twoFactorEnabled ? 'verified' : 'ready');
       } catch {
         if (!cancelled) {
           setError('loadError');
@@ -54,21 +51,20 @@ export function AdminMfaPanel() {
 
   async function enroll() {
     if (busy) return;
+    if (!password) {
+      setError('passwordError');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const { data, error: enrollError } = await getSupabaseBrowserClient().auth.mfa.enroll({
-        factorType: 'totp',
-      });
-      if (enrollError || !data) throw new Error('MFA enrollment failed');
-      // Keep setup material in memory only; an image cannot inject SVG into the page.
-      // Accept any SVG data-URI header; encode the SVG ourselves for the img src.
-      const svg = data.totp.qr_code.replace(/^data:image\/svg\+xml[^,]*,/, '');
-      setSetup({
-        secret: data.totp.secret,
-        qr: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
-      });
-      setFactorId(data.id);
+      // Enabling does not activate 2FA: it returns the TOTP secret and backup
+      // codes, and the factor becomes active only after verifyTotp succeeds.
+      const { data, error: enrollError } = await authClient.twoFactor.enable({ password });
+      if (enrollError || !data || data.method !== 'totp') throw new Error('MFA enrollment failed');
+      const secret = new URL(data.totpURI).searchParams.get('secret') ?? '';
+      setSetup({ uri: data.totpURI, secret, backupCodes: data.backupCodes });
+      setPassword('');
     } catch {
       setError('enrollError');
     } finally {
@@ -76,26 +72,9 @@ export function AdminMfaPanel() {
     }
   }
 
-  async function restart() {
-    if (busy || !factorId) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { error: unenrollError } = await getSupabaseBrowserClient().auth.mfa.unenroll({ factorId });
-      if (unenrollError) throw new Error('MFA unenroll failed');
-      setFactorId(null);
-      setFactorState(null);
-      setSetup(null);
-      setCode('');
-    } catch {
-      setError('enrollError');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function verify(event: FormEvent<HTMLFormElement>) {    event.preventDefault();
-    if (busy || !factorId) return;
+  async function verify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
     if (!/^[0-9]{6}$/.test(code)) {
       setError('codeError');
       codeInput.current?.focus();
@@ -104,18 +83,19 @@ export function AdminMfaPanel() {
     setBusy(true);
     setError(null);
     try {
-      const { mfa } = getSupabaseBrowserClient().auth;
-      const result = await mfa.challengeAndVerify({ factorId, code });
-      if (result.error) throw new Error('MFA verification failed');
-      // The SDK saves the upgraded browser session; do not manufacture claims.
-      const assurance = await mfa.getAuthenticatorAssuranceLevel();
-      if (assurance.error || assurance.data?.currentLevel !== 'aal2') {
+      const { error: verifyError } = await authClient.twoFactor.verifyTotp({ code });
+      if (verifyError) throw new Error('MFA verification failed');
+      // Confirm with the server rather than trusting the local flag: the
+      // success screen must mean the factor is really active.
+      const { data } = await authClient.getSession();
+      if (!data?.user.twoFactorEnabled) {
         setError('sessionError');
         codeInput.current?.focus();
         return;
       }
       setSetup(null);
       setCode('');
+      setEnabled(true);
       setStatus('verified');
       router.refresh();
     } catch {
@@ -125,6 +105,51 @@ export function AdminMfaPanel() {
       setBusy(false);
     }
   }
+
+  async function disable() {
+    if (busy) return;
+    if (!password) {
+      setError('passwordError');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const { error: disableError } = await authClient.twoFactor.disable({ password });
+      if (disableError) throw new Error('MFA disable failed');
+      setEnabled(false);
+      setPassword('');
+      setStatus('ready');
+      router.refresh();
+    } catch {
+      setError('disableError');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const passwordField = (
+    <div className="space-y-2">
+      <label htmlFor="admin-mfa-password" className="block text-sm font-medium">
+        {t('passwordLabel')}
+      </label>
+      <p id="admin-mfa-password-hint" className="text-sm text-[var(--text-muted)]">
+        {t('passwordHint')}
+      </p>
+      <input
+        id="admin-mfa-password"
+        name="password"
+        type="password"
+        autoComplete="current-password"
+        required
+        disabled={busy}
+        value={password}
+        onChange={(event) => { setPassword(event.target.value); setError(null); }}
+        aria-describedby="admin-mfa-password-hint"
+        className="w-full max-w-xs rounded-xl border border-[var(--border-control)] bg-transparent px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-2"
+      />
+    </div>
+  );
 
   return (
     <section id="admin-mfa" aria-labelledby="admin-mfa-title" aria-busy={busy || status === 'loading'} className="mt-6 scroll-mt-24 space-y-4 border-t border-[var(--border)] pt-5">
@@ -140,32 +165,32 @@ export function AdminMfaPanel() {
           setAttempt((value) => value + 1);
         }}>{t('retry')}</button>
       ) : null}
-      {status === 'ready' && !factorId ? (
-        <button type="button" className={buttonClass} disabled={busy} onClick={enroll}>
-          {t(busy ? 'working' : 'enroll')}
-        </button>
-      ) : null}
-      {status === 'ready' && factorId && factorState === 'unverified' ? (
+
+      {status === 'ready' && !enabled && !setup ? (
         <div className="space-y-3">
-          <p className="text-sm text-[var(--text-muted)]">{t('interruptedHint')}</p>
-          <button type="button" className={buttonClass} disabled={busy} onClick={restart}>
-            {t(busy ? 'working' : 'restart')}
+          {passwordField}
+          <button type="button" className={buttonClass} disabled={busy} onClick={enroll}>
+            {t(busy ? 'working' : 'enroll')}
           </button>
         </div>
       ) : null}
-      {status === 'ready' && factorId ? (
-        <>
-          {setup ? (
-            <div className="space-y-3">
-              <p className="text-sm">{t('setupHint')}</p>
-              {/* No optimizer: setup material must not be sent to an image service. */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={setup.qr} alt={t('qrAlt')} width={200} height={200} className="rounded-lg bg-white p-2" />
-              <p className="text-sm">{t('manualSecret')}</p>
-              <code data-testid="mfa-setup-secret" dir="ltr" className="block select-all break-all rounded-lg border border-[var(--border)] p-3">{setup.secret}</code>
-              <p className="text-sm text-[var(--text-muted)]">{t('secretWarning')}</p>
-            </div>
-          ) : <p className="text-sm text-[var(--text-muted)]">{t('existingHint')}</p>}
+
+      {status === 'ready' && setup ? (
+        <div className="space-y-3">
+          <p className="text-sm">{t('setupHint')}</p>
+          <p className="text-sm">{t('manualSecret')}</p>
+          <code data-testid="mfa-setup-secret" dir="ltr" className="block select-all break-all rounded-lg border border-[var(--border)] p-3">{setup.secret}</code>
+          <a href={setup.uri} className="text-sm underline underline-offset-4">{t('openInApp')}</a>
+          <p className="text-sm text-[var(--text-muted)]">{t('secretWarning')}</p>
+
+          <div className="space-y-2 rounded-lg border border-[var(--border)] p-3">
+            <p className="text-sm font-medium">{t('backupCodesTitle')}</p>
+            <p className="text-sm text-[var(--text-muted)]">{t('backupCodesHint')}</p>
+            <code data-testid="mfa-backup-codes" dir="ltr" className="block select-all whitespace-pre-wrap break-all text-sm">
+              {setup.backupCodes.join('\n')}
+            </code>
+          </div>
+
           <form onSubmit={verify} noValidate className="space-y-3">
             <div className="space-y-2">
               <label htmlFor="admin-mfa-code" className="block text-sm font-medium">{t('codeLabel')}</label>
@@ -192,7 +217,17 @@ export function AdminMfaPanel() {
             </div>
             <button type="submit" disabled={busy} className={buttonClass}>{t(busy ? 'working' : 'verify')}</button>
           </form>
-        </>
+        </div>
+      ) : null}
+
+      {enabled ? (
+        <div className="space-y-3">
+          <p className="text-sm text-[var(--text-muted)]">{t('existingHint')}</p>
+          {passwordField}
+          <button type="button" className={buttonClass} disabled={busy} onClick={disable}>
+            {t(busy ? 'working' : 'disable')}
+          </button>
+        </div>
       ) : null}
     </section>
   );

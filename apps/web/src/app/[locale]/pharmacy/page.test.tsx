@@ -2,15 +2,18 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const { from, NewRequisitionForm, RequisitionQueue } = vi.hoisted(() => ({
-  from: vi.fn(),
+const { queryRows, NewRequisitionForm, RequisitionQueue } = vi.hoisted(() => ({
+  queryRows: vi.fn(),
   NewRequisitionForm: vi.fn(() => null),
   RequisitionQueue: vi.fn(() => null),
 }));
 vi.mock('@/lib/session', () => ({
   getSession: async () => ({ role: 'PHARMACY_MANAGER', tenantId: 'tenant-a', userId: 'requester' }),
 }));
-vi.mock('@/lib/supabase/server', () => ({ getSupabase: async () => ({ from }) }));
+vi.mock('@/lib/data', () => ({
+  withUserSession: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+  queryRows,
+}));
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND'); } }));
 vi.mock('next-intl/server', () => ({
   setRequestLocale: vi.fn(), getTranslations: async () => (key: string) => key,
@@ -29,25 +32,32 @@ it('offers only active tenant pharmacies without labelling the first facility as
     { id: 'foreign', tenant_id: 'tenant-b', kind: 'PHARMACY', is_active: true },
   ];
   const seenTenant: Array<{ table: string; tenant: unknown }> = [];
-  from.mockImplementation((table: string) => {
-    const filters: Record<string, unknown> = {};
-    const query = {
-      select: () => query,
-      eq: (key: string, value: unknown) => { filters[key] = value; return query; },
-      order: () => query, limit: () => query, not: () => query,
-      is: () => query, gte: () => query, lte: () => query,
-      then: (resolve: (result: unknown) => unknown) => {
-        seenTenant.push({ table, tenant: filters.tenant_id });
-        return Promise.resolve({
-          data: table === 'facilities' ? facilities.filter((row) =>
-            Object.entries(filters).every(([key, value]) => row[key as keyof typeof row] === value),
-          ) : [],
-          count: 0, error: null,
-        }).then(resolve);
-      },
-    };
-    return query;
-  });
+  // SQL now: the literal chunks name the table, the first bound parameter is
+  // always the tenant. The facility filters are applied only when the statement
+  // still contains them, so dropping one from the page fails this test.
+  queryRows.mockImplementation(
+    async (_tx: unknown, query: { queryChunks: Array<{ value: unknown }> }) => {
+      const text = query.queryChunks
+        .filter((chunk) => Array.isArray(chunk.value))
+        .map((chunk) => (chunk.value as string[]).join(''))
+        .join(' ');
+      const params = query.queryChunks
+        .filter((chunk) => !Array.isArray(chunk.value))
+        .map((chunk) => String(chunk));
+      const table =
+        ['requisitions', 'delivery_stops', 'batches', 'facilities'].find((name) =>
+          text.includes(`from ${name}`),
+        ) ?? '';
+      seenTenant.push({ table, tenant: params[0] });
+      if (table !== 'facilities') return [];
+      return facilities.filter(
+        (row) =>
+          row.tenant_id === params[0] &&
+          (!text.includes("kind = 'PHARMACY'") || row.kind === 'PHARMACY') &&
+          (!text.includes('is_active') || row.is_active),
+      );
+    },
+  );
   render(await PharmacyDashboard({ params: Promise.resolve({ locale: 'en' }) }));
   for (const table of ['requisitions', 'delivery_stops', 'batches']) {
     const calls = seenTenant.filter((entry) => entry.table === table);

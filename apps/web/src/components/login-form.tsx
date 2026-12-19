@@ -2,31 +2,28 @@
 
 // Sign-in form.
 //
-// Sign-in goes through supabase.auth.signInWithPassword, not a custom endpoint.
-// Supabase Auth owns the credential store, the token rotation and the refresh
-// flow; reimplementing any of that would mean handling passwords ourselves, which
-// is exactly the kind of decision that goes wrong in ways nobody notices until an
-// incident.
+// Sign-in goes through Better Auth's browser client, which posts to this app's
+// own /api/auth handler. Better Auth owns the credential store, session rotation
+// and the two-factor challenge; reimplementing any of that would mean handling
+// passwords ourselves, which is exactly the kind of decision that goes wrong in
+// ways nobody notices until an incident.
 //
 // RLS is what limits what this session can reach. A valid password grants a
 // session, and the session's authority is decided entirely by policies in the
 // database — not by anything in this file.
 //
-// This uses the BROWSER client. Sign-in is an interactive client-side operation,
-// and the server client cannot be imported here: it depends on next/headers and
-// pulling that into a client component fails the build.
+// The role is resolved by a server action after sign-in: the browser holds no
+// database credentials any more, so it cannot call api.whoami() itself.
 
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useTranslations, useLocale } from 'next-intl';
 
-import { getSupabaseApiClient, getSupabaseBrowserClient } from '@/lib/supabase/client';
-import { asWhoAmI } from '@/lib/mappers';
+import { authClient } from '@/lib/auth-client';
+import { resolveHomeRoute } from '@/lib/auth-actions';
 import { useRouter } from '@/i18n/routing';
-import { homeRouteForRole } from '@/lib/roles';
 import { getRecaptchaToken } from '@/lib/recaptcha';
 import { verifyRecaptchaTokenViaRoute } from '@/lib/recaptcha-verify';
-import type { AppRole } from '@/lib/types';
 
 export function LoginForm() {
   const t = useTranslations('auth');
@@ -55,6 +52,10 @@ export function LoginForm() {
   // as the click.
   const [showPassword, setShowPassword] = useState(false);
 
+  // Set when Better Auth answered a correct password with a 2FA challenge
+  // instead of a session. The code form below completes the sign-in.
+  const [needsCode, setNeedsCode] = useState(false);
+
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -64,34 +65,16 @@ export function LoginForm() {
     const email = String(form.get('email') ?? '').trim();
     const password = String(form.get('password') ?? '');
 
-    /*
-     * "Remember this device", before the credentials go anywhere.
-     *
-     * It is a real preference and it is honoured by the server: the Supabase
-     * session cookie is written with a thirty-day lifetime when this is ticked,
-     * and as a session cookie -- which dies when the browser closes -- when it
-     * is not. See lib/supabase/server.ts, where the cookie's maxAge is read
-     * from this one.
-     *
-     * It is set BEFORE the sign-in, not after, because the cookie is written by
-     * the sign-in response. A preference recorded afterwards would be one
-     * response too late, and the first sign-in on a new device would always be
-     * the short-lived one.
-     */
+    // Better Auth derives the session cookie's lifetime from this: a persistent
+    // cookie when ticked, a browser-session cookie when not.
     const remember = form.get('remember') === 'on';
-    try {
-      document.cookie = `bershama:remember=${remember ? '1' : '0'}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`;
-    } catch {
-      // A browser that refuses cookies refuses them for the session too, and
-      // the sign-in still works.
-    }
 
     // A token per submission, before the password is sent anywhere. v3 scores the
     // interaction rather than the credentials, so this has to run on the real submit
     // and not on a timer -- a token minted while the user was still typing has
     // expired by the time they finish, and an expired token scores as missing.
     //
-    // The verdict is checked *before* supabase.auth.signInWithPassword rather than
+    // The verdict is checked *before* the credentials are sent rather than
     // after: verifying afterwards would mean the credential check had already run,
     // so a bot would still have burned a real sign-in attempt against the rate
     // limiter, and the people whose attempts get limited would be the staff sharing
@@ -118,39 +101,38 @@ export function LoginForm() {
       return;
     }
 
-    const supabase = getSupabaseBrowserClient();
+    const { data, error: signInError } = await authClient.signIn.email({
+      email,
+      password,
+      rememberMe: remember,
+    });
 
-    const { data: signIn, error: signInError } =
-      await supabase.auth.signInWithPassword({ email, password });
-
-    if (signInError || !signIn?.user) {
+    if (signInError) {
       // Deliberately vague. Distinguishing "no such user" from "wrong password"
       // turns the form into an account-enumeration oracle.
       setError(t('invalidCredentials'));
       return;
     }
 
-    // The role decides the destination, and it is read from the database rather
-    // than from anything the client sent. Asking the server for the role after
-    // sign-in means a tampered client cannot route itself somewhere privileged;
-    // the route guard re-checks it anyway.
-      const { data: sessionData } = await getSupabaseApiClient()
-        .rpc('whoami')
-        .maybeSingle();
+    // A 2FA-enabled account gets a challenge instead of a session. Nothing is
+    // signed in yet; the code form below finishes it.
+    //
+    // The server really does return twoFactorRedirect here, but the client's
+    // sign-in return type is the plain email response, so narrow explicitly.
+    const twoFactorRedirect = (data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect;
+    if (twoFactorRedirect) {
+      setNeedsCode(true);
+      return;
+    }
 
-      const whoamiRole = asWhoAmI(sessionData)?.role;
-      let role: AppRole;
-      if (whoamiRole) {
-        // Profile exists in the database; use the database role (source of truth).
-        role = whoamiRole;
-      } else {
-        // No profile yet (e.g. demo accounts created via the Admin API before
-        // the seed ran). Fall back to the signed JWT's user_metadata, which
-        // Supabase issued and cannot be forged by the client.
-        const { data: { user } } = await getSupabaseBrowserClient().auth.getUser();
-        role = (user?.user_metadata?.role as AppRole) ?? 'ANALYST';
-      }
+    await routeAfterSignIn();
+  }
 
+  // The role decides the destination, and it is read on the server from the
+  // session - never from anything the client sent. A tampered client cannot
+  // route itself somewhere privileged; the route guard re-checks it anyway.
+  async function routeAfterSignIn() {
+    const route = await resolveHomeRoute();
     startTransition(() => {
       // NO locale prefix here, deliberately.
       //
@@ -160,12 +142,88 @@ export function LoginForm() {
       // a 404 on every single sign-in, which is the bug reported as "after login
       // it throws me to the same URL". next-intl's router and a locale-prefixed
       // path are two different conventions, and mixing them doubles the segment.
-      router.replace(homeRouteForRole(role));
+      router.replace(route);
       router.refresh();
     });
   }
 
+  async function onVerifyCode(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const code = String(new FormData(event.currentTarget).get('code') ?? '').trim();
+    if (!code) {
+      setError(t('twoFactorHint'));
+      return;
+    }
+
+    // Six digits is a TOTP code; anything else is a recovery code.
+    const { error: verifyError } = /^[0-9]{6}$/.test(code)
+      ? await authClient.twoFactor.verifyTotp({ code })
+      : await authClient.twoFactor.verifyBackupCode({ code });
+
+    if (verifyError) {
+      setError(t('invalidCode'));
+      return;
+    }
+
+    await routeAfterSignIn();
+  }
+
+  // The second step: a correct password for a 2FA-enabled account, waiting on
+  // the authenticator (or a recovery code).
+  if (needsCode) {
+    return (
+      // key: the two steps render forms with the same structure, so without a
+      // key React reuses the password input's DOM node - and its typed value -
+      // for the code input. A distinct key forces a fresh node.
+      <form key="two-factor" onSubmit={onVerifyCode} method="post" className="space-y-4" noValidate>
+        <div>
+          <h3 className="font-display text-base font-semibold">{t('twoFactorTitle')}</h3>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">{t('twoFactorHint')}</p>
+        </div>
+
+        <div className="pf-field">
+          <input
+            id="code"
+            name="code"
+            type="text"
+            dir="ltr"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            autoFocus
+            defaultValue=""
+            placeholder=" "
+            className="w-full rounded-2xl border bg-transparent px-3 text-sm"
+          />
+          <label htmlFor="code" className="pf-field__label">
+            {t('twoFactorCode')}
+          </label>
+        </div>
+
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-[var(--color-stock-critical)]/40 bg-[var(--color-stock-critical)]/10 px-3 py-2 text-sm"
+          >
+            {error}
+          </p>
+        ) : null}
+
+        <button
+          type="submit"
+          disabled={isPending}
+          className="w-full rounded-xl bg-[var(--primary)] px-4 py-3 text-sm font-semibold text-[var(--primary-foreground)] transition-[filter,transform] hover:brightness-110 active:translate-y-px disabled:opacity-60"
+        >
+          {t('verifyCode')}
+        </button>
+      </form>
+    );
+  }
+
   return (
+    // key: see the two-factor form above.
+    //
     // method="post", and deliberately NO action attribute.
     //
     // A form with neither is a GET to the current URL, and a GET puts every field in
@@ -186,7 +244,7 @@ export function LoginForm() {
     // the native POST navigated the browser to the action and cancelled the
     // client-side navigation that was about to land on the dashboard. Every sign-in
     // ended at /login with a valid session and no error anywhere.
-    <form onSubmit={onSubmit} method="post" className="space-y-4" noValidate>
+    <form key="credentials" onSubmit={onSubmit} method="post" className="space-y-4" noValidate>
       {/*
         The label lives inside the field and rises out of it, like every other
         form in the product. It is still a real <label for>, so the accessible

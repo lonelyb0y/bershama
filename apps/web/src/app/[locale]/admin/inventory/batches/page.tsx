@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { BatchTable } from '@/components/inventory/batch-table';
 import { StatTile } from '@/components/ui/stat-tile';
@@ -213,44 +215,48 @@ async function loadCounts(windowDays: Window): Promise<{
   expired: number;
   quarantined: number;
 }> {
-  const supabase = await getSupabase();
-
   const today = new Date();
   const todayIso = today.toISOString().slice(0, 10);
   const horizonIso = new Date(
     today.getTime() + windowDays * 86_400_000,
   ).toISOString().slice(0, 10);
 
-  const [total, expiring, expired, quarantined] = await Promise.all([
-    supabase.from('batches').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-    // Expiring: released or quarantined stock that crosses its date inside the
-    // window. A RECALLED or DEPLETED lot is not "expiring soon" -- it is
-    // already out of the picture, and counting it would put a number on the
-    // screen that nobody can act on.
-    supabase
-      .from('batches')
-      .select('id', { count: 'exact', head: true })
-      .is('deleted_at', null)
-      .in('status', ['RELEASED', 'QUARANTINED'])
-      .gte('expiry_date', todayIso)
-      .lte('expiry_date', horizonIso),
-    supabase
-      .from('batches')
-      .select('id', { count: 'exact', head: true })
-      .is('deleted_at', null)
-      .lte('expiry_date', todayIso),
-    supabase
-      .from('batches')
-      .select('id', { count: 'exact', head: true })
-      .is('deleted_at', null)
-      .eq('status', 'QUARANTINED'),
-  ]);
+  const [total, expiring, expired, quarantined] = await withUserSession((tx) =>
+    Promise.all([
+      queryRows<{ count: number }>(
+        tx,
+        sql`select count(*)::int as count from batches where deleted_at is null`,
+      ),
+      // Expiring: released or quarantined stock that crosses its date inside the
+      // window. A RECALLED or DEPLETED lot is not "expiring soon" -- it is
+      // already out of the picture, and counting it would put a number on the
+      // screen that nobody can act on.
+      queryRows<{ count: number }>(
+        tx,
+        sql`select count(*)::int as count from batches
+            where deleted_at is null
+              and status in ('RELEASED', 'QUARANTINED')
+              and expiry_date >= ${todayIso}
+              and expiry_date <= ${horizonIso}`,
+      ),
+      queryRows<{ count: number }>(
+        tx,
+        sql`select count(*)::int as count from batches
+            where deleted_at is null and expiry_date <= ${todayIso}`,
+      ),
+      queryRows<{ count: number }>(
+        tx,
+        sql`select count(*)::int as count from batches
+            where deleted_at is null and status = 'QUARANTINED'`,
+      ),
+    ]),
+  );
 
   return {
-    total: total.count ?? 0,
-    expiring: expiring.count ?? 0,
-    expired: expired.count ?? 0,
-    quarantined: quarantined.count ?? 0,
+    total: total[0]?.count ?? 0,
+    expiring: expiring[0]?.count ?? 0,
+    expired: expired[0]?.count ?? 0,
+    quarantined: quarantined[0]?.count ?? 0,
   };
 }
 
@@ -264,7 +270,9 @@ interface BatchRow {
   status: string;
   supplier_name: string | null;
   deleted_at: string | null;
-  products: { name_en: string; name_ar: string | null; sku: string } | null;
+  product_name_en: string | null;
+  product_name_ar: string | null;
+  product_sku: string | null;
 }
 
 /**
@@ -285,40 +293,28 @@ interface BatchRow {
 const BATCH_STATUSES = ['RELEASED', 'QUARANTINED', 'EXPIRED', 'RECALLED', 'DEPLETED'] as const;
 
 async function loadBatches(locale: Locale, status?: string): Promise<BatchRowView[]> {
-  const supabase = await getSupabase();
-
-  let query = supabase
-    .from('batches')
-    .select(
-      // products!batches_product_id_fkey, named rather than bare, because
-      // several views in this schema expose both product_id and batch_id and
-      // PostgREST infers the relationship from view column names -- which makes
-      // batches -> products ambiguous and fails with PGRST201. See the stocktake
-      // page for the same note at the query site.
-      'id, product_id, lot_number, mfg_date, expiry_date, unit_cost_minor, status, supplier_name, deleted_at, products!batches_product_id_fkey(name_en, name_ar, sku)',
-    )
-    .is('deleted_at', null)
-    .order('expiry_date', { ascending: true });
-
-  // An unrecognised status is NO FILTER, not a database error.
-  //
-  // Rather than casting it -- which would turn a mistyped filter into a query
-  // that fails -- it is checked here, so the list comes back whole. Somebody who
-  // mistyped one meant to see the list, and a 500 for that is a worse answer
-  // than the list they asked for.
-  if (status && (BATCH_STATUSES as readonly string[]).includes(status)) {
-    query = query.eq('status', status as (typeof BATCH_STATUSES)[number]);
-  }
-
-  const { data, error } = await query.limit(200);
-
-  if (error) {
-    // A broken query and a genuinely empty filter look identical otherwise, and a
-    // warehouse manager acting on "no batches" when the query failed is a real
-    // consequence. A 404 is the honest answer: the screen cannot show what it
-    // was asked for.
-    throw new Error(`batches query failed: ${error.code} ${error.message}`);
-  }
+  const rows = await withUserSession((tx) =>
+    queryRows<BatchRow>(
+      tx,
+      sql`select b.id, b.product_id, b.lot_number, b.mfg_date, b.expiry_date,
+                 b.unit_cost_minor, b.status, b.supplier_name, b.deleted_at,
+                 p.name_en as product_name_en, p.name_ar as product_name_ar,
+                 p.sku as product_sku
+          from batches b
+          left join products p on p.id = b.product_id
+          where b.deleted_at is null
+            ${
+              // An unrecognised status is NO FILTER, not a database error: a
+              // mistyped URL meant the list, and a 500 is a worse answer than
+              // the list they asked for.
+              status && (BATCH_STATUSES as readonly string[]).includes(status)
+                ? sql`and b.status = ${status}`
+                : sql``
+            }
+          order by b.expiry_date
+          limit 200`,
+    ),
+  );
 
   const now = Date.now();
 
@@ -327,8 +323,9 @@ async function loadBatches(locale: Locale, status?: string): Promise<BatchRowVie
   // after the drop so the heading never claims to have listed something it did
   // not. The same rule as the stocktake sheet: a row that cannot be identified
   // is a row that cannot be acted on.
-  const named = ((data ?? []) as unknown as BatchRow[]).filter(
-    (b): b is BatchRow & { products: NonNullable<BatchRow['products']> } => Boolean(b.products),
+  const named = rows.filter(
+    (b): b is BatchRow & { product_name_en: string; product_sku: string } =>
+      b.product_name_en !== null,
   );
 
   return named.map((b) => {
@@ -338,8 +335,9 @@ async function loadBatches(locale: Locale, status?: string): Promise<BatchRowVie
     return {
       id: b.id,
       lotNumber: b.lot_number,
-      productName: locale === 'ar' ? b.products.name_ar ?? b.products.name_en : b.products.name_en,
-      sku: b.products.sku,
+      productName:
+        locale === 'ar' ? b.product_name_ar ?? b.product_name_en : b.product_name_en,
+      sku: b.product_sku,
       mfgDate: b.mfg_date,
       expiryDate: b.expiry_date,
       status: b.status,

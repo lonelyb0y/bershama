@@ -1,19 +1,18 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-import { createSupabaseServerClient } from '@/lib/supabase/server';
-import { homeRouteForRole } from '@/lib/roles';
+import { auth } from '@/lib/auth';
+import { getSession, homeRouteForRole } from '@/lib/session';
 import { defaultLocale, isLocale } from '@/i18n/routing';
 
 /**
- * OAuth callback.
+ * Post-OAuth landing.
  *
- * Supabase redirects here with `?code=...` after a Google sign-in, exchanges
- * the code for a session, and sets the cookies. `skipBrowserRedirect` keeps
- * this server-side so the cookies are written by a Set-Cookie header this
- * response actually sends -- a client-side exchange would set them in the
- * browser instead, which is what `@supabase/ssr` is for, but the server route
- * keeps the redirect a single hop and avoids the intermediate page.
+ * Better Auth performs the Google code exchange itself at
+ * /api/auth/callback/google and then redirects to the callbackURL we passed to
+ * signIn.social - this route. By the time we run, the session cookie is set,
+ * so there is no exchange left to do here; the job is choosing where the user
+ * lands.
  *
  * `next` is read from the query rather than trusted from state: it decides
  * where the user lands, so it is validated against a locale and a known path
@@ -21,7 +20,6 @@ import { defaultLocale, isLocale } from '@/i18n/routing';
  */
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
-  const code = searchParams.get('code');
   const next = searchParams.get('next') ?? '';
   const error = searchParams.get('error_description') ?? searchParams.get('error');
 
@@ -44,52 +42,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (!code) return NextResponse.redirect(login);
-
-    // ── this must be a SERVER client ───────────────────────────────────────────
-  //
-  // The first version of this route used getSupabaseApiClient(), which is a
-  // createBrowserClient. In a route handler there is no browser, so it has no cookie
-  // jar to write to: exchangeCodeForSession() succeeded, the session went nowhere, the
-  // browser stayed anonymous, and every "Continue with Google" sign-in ended at /login
-  // with no error anywhere. The exchange was never the problem -- the session was
-  // fetched and then dropped on the floor.
-  //
-  // createSupabaseServerClient() binds the client to the request's cookie store, so
-  // the session is written as a Set-Cookie header on this response and the browser
-  // sends it on the next request. In a Route Handler the cookie store is writable;
-  // the read-only case is Server Components, and this is not one.
-  const supabase = await createSupabaseServerClient();
-  const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-
-  if (exchangeError) {
-    const url = new URL(`/${locale}/login`, origin);
-    url.searchParams.set('error', exchangeError.message);
-    return NextResponse.redirect(url);
+  const session = await getSession();
+  if (!session) {
+    // Two very different people reach this line: a signed-in account with no
+    // profile yet (finish at /setup) and a visitor with no session at all.
+    const betterSession = await auth.api.getSession({ headers: request.headers });
+    return NextResponse.redirect(
+      betterSession ? new URL(`/${locale}/setup`, origin) : login,
+    );
   }
-
-  // Resolve the caller's role so a signed-in user lands on their own surface,
-  // not on the marketing page. Use the same supabase client that performed the
-  // exchange: its session is in memory, so getUser and the profiles lookup both
-  // see it. (getSession() would NOT work here -- it builds a fresh client that
-  // reads request cookies, and the session cookie was just written to this
-  // response's Set-Cookie header, not to the incoming request.)
-  const { data: { user }, error: userError } = await supabase.auth.getUser();
-  if (userError || !user) {
-    return NextResponse.redirect(login);
-  }
-
-  const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('role,is_active')
-    .eq('id', user.id)
-    .maybeSingle();
-  if (profileError || profile?.is_active === false) return NextResponse.redirect(login);
-  if (!profile) return NextResponse.redirect(new URL(`/${locale}/setup`, origin));
 
   const section = destination?.pathname.split('/')[2];
   if (destination && isLocale(prefix) && section && !['login', 'signup', 'setup'].includes(section)) {
     return NextResponse.redirect(destination);
   }
-  return NextResponse.redirect(new URL(`/${locale}${homeRouteForRole(profile.role)}`, origin));
+  return NextResponse.redirect(new URL(`/${locale}${homeRouteForRole(session.role)}`, origin));
 }

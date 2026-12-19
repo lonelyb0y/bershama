@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { RequisitionQueue } from '@/components/inventory/requisition-queue';
@@ -27,44 +29,51 @@ export default async function PharmacyDashboard({
 
   if (!ROLES_BY_SURFACE.pharmacy.includes(session.role)) notFound();
 
-  const supabase = await getSupabase();
-
   const today = new Date();
   const todayIso = today.toISOString().slice(0, 10);
   const horizonIso = new Date(today.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
 
-  const [reqs, facilities, deliveredStops, expiringBatches] = await Promise.all([
-    supabase
-      .from('requisitions')
-      .select('id, code, status, justification, requested_at, decided_at, facility_id')
-      .eq('tenant_id', session.tenantId)
-      .order('requested_at', { ascending: false })
-      .limit(50),
-    supabase.from('facilities').select('id, name_en, name_ar, code, kind')
-      .eq('tenant_id', session.tenantId).eq('kind', 'PHARMACY').eq('is_active', true),
-    // A requisition keeps ALLOCATED after it is delivered: the stop carries the
-    // delivery fact. Counting the requisition status would always report zero.
-    supabase
-      .from('delivery_stops')
-      .select('requisition_id')
-      .eq('tenant_id', session.tenantId)
-      .eq('status', 'DELIVERED')
-      .not('requisition_id', 'is', null),
-    supabase
-      .from('batches')
-      .select('id', { count: 'exact', head: true })
-      .eq('tenant_id', session.tenantId)
-      .eq('status', 'RELEASED')
-      .is('deleted_at', null)
-      .gte('expiry_date', todayIso)
-      .lte('expiry_date', horizonIso),
-  ]);
-
-  const rows: RequisitionRow[] = (reqs.data ?? []) as RequisitionRow[];
-  const facilityList: FacilityRow[] = (facilities.data ?? []) as FacilityRow[];
+  const [rows, facilityList, deliveredStops, expiringBatches] = await withUserSession((tx) =>
+    Promise.all([
+      queryRows<RequisitionRow>(
+        tx,
+        sql`select id, code, status, justification, requested_at, decided_at, facility_id
+            from requisitions
+            where tenant_id = ${session.tenantId}
+            order by requested_at desc
+            limit 50`,
+      ),
+      queryRows<FacilityRow>(
+        tx,
+        sql`select id, name_en, name_ar, code, kind
+            from facilities
+            where tenant_id = ${session.tenantId} and kind = 'PHARMACY' and is_active`,
+      ),
+      // A requisition keeps ALLOCATED after it is delivered: the stop carries the
+      // delivery fact. Counting the requisition status would always report zero.
+      queryRows<{ requisition_id: string | null }>(
+        tx,
+        sql`select requisition_id
+            from delivery_stops
+            where tenant_id = ${session.tenantId}
+              and status = 'DELIVERED'
+              and requisition_id is not null`,
+      ),
+      queryRows<{ count: number }>(
+        tx,
+        sql`select count(*)::int as count
+            from batches
+            where tenant_id = ${session.tenantId}
+              and status = 'RELEASED'
+              and deleted_at is null
+              and expiry_date >= ${todayIso}
+              and expiry_date <= ${horizonIso}`,
+      ),
+    ]),
+  );
 
   const deliveredIds = new Set(
-    ((deliveredStops.data ?? []) as Array<{ requisition_id: string | null }>)
+    deliveredStops
       .map((s) => s.requisition_id)
       .filter((id): id is string => id !== null),
   );
@@ -72,7 +81,7 @@ export default async function PharmacyDashboard({
   const waiting = rows.filter((r) => r.status === 'SUBMITTED' || r.status === 'DRAFT').length;
   const allocated = rows.filter((r) => r.status === 'ALLOCATED' && !deliveredIds.has(r.id)).length;
   const delivered = rows.filter((r) => deliveredIds.has(r.id)).length;
-  const expiring = expiringBatches.count ?? 0;
+  const expiring = expiringBatches[0]?.count ?? 0;
 
   const facilityNames = new Map(facilityList.map((facility) => [
     facility.id, locale === 'ar' ? (facility.name_ar ?? facility.name_en) : facility.name_en,
