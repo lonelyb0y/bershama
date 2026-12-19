@@ -12,9 +12,6 @@ export interface LocationFormLabels {
   code: string;
   nameEn: string;
   nameAr: string;
-  kind: string;
-  tempMinC: string;
-  tempMaxC: string;
   isActive: string;
 }
 
@@ -88,37 +85,6 @@ export function LocationForm({
           <Field label={l.code} name="code" error={errorFor('code')} required dir="ltr" />
           <Field label={l.nameEn} name="nameEn" error={errorFor('nameEn')} required />
           <Field label={l.nameAr} name="nameAr" error={errorFor('nameAr')} required dir="rtl" />
-
-          <label className="pf-field block">
-            <span className="pf-field__label">{l.kind}</span>
-            <select name="kind" defaultValue="AMBIENT" className="w-full rounded-2xl border px-3 text-sm">
-              <option value="AMBIENT">AMBIENT</option>
-              <option value="COLD">COLD</option>
-              <option value="DISPENSE">DISPENSE</option>
-              <option value="QUARANTINE">QUARANTINE</option>
-              {/* IN_TRANSIT is not offered. It is a system-created staging
-                  location for goods on a vehicle, and letting a user create one
-                  by hand would produce a shelf that appears in stock counts but
-                  is not physically somewhere. */}
-            </select>
-          </label>
-
-          <Field
-            label={l.tempMinC}
-            name="tempMinC"
-            type="number"
-            error={errorFor('tempMinC')}
-            dir="ltr"
-            placeholder="2"
-          />
-          <Field
-            label={l.tempMaxC}
-            name="tempMaxC"
-            type="number"
-            error={errorFor('tempMaxC')}
-            dir="ltr"
-            placeholder="8"
-          />
         </div>
 
         <label className="flex items-center gap-2 text-sm">
