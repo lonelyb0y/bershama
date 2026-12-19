@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import QRCode from 'qrcode';
 import { authClient } from '@/lib/auth-client';
 
 type MfaError =
@@ -23,6 +24,8 @@ export function AdminMfaPanel() {
   const [enabled, setEnabled] = useState(false);
   // Setup material stays in memory only. It is shown once and never persisted client-side.
   const [setup, setSetup] = useState<{ uri: string; secret: string; backupCodes: string[] } | null>(null);
+  // Rendered client-side from the otpauth URI: the secret never leaves the browser.
+  const [qr, setQr] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   // OAuth-only accounts (Google) have no password to confirm. Better Auth's
   // allowPasswordless lets them enable/manage 2FA without one, so the field is
@@ -72,6 +75,7 @@ export function AdminMfaPanel() {
       if (enrollError || !data || data.method !== 'totp') throw new Error('MFA enrollment failed');
       const secret = new URL(data.totpURI).searchParams.get('secret') ?? '';
       setSetup({ uri: data.totpURI, secret, backupCodes: data.backupCodes });
+      setQr(await QRCode.toDataURL(data.totpURI, { margin: 1, width: 220 }).catch(() => null));
       setPassword('');
     } catch {
       setError('enrollError');
@@ -186,6 +190,7 @@ export function AdminMfaPanel() {
       {status === 'ready' && setup ? (
         <div className="space-y-3">
           <p className="text-sm">{t('setupHint')}</p>
+          {qr ? <img data-testid="mfa-setup-qr" src={qr} alt="" width={220} height={220} className="rounded-lg bg-white p-2" /> : null}
           <p className="text-sm">{t('manualSecret')}</p>
           <code data-testid="mfa-setup-secret" dir="ltr" className="block select-all break-all rounded-lg border border-[var(--border)] p-3">{setup.secret}</code>
           <a href={setup.uri} className="text-sm underline underline-offset-4">{t('openInApp')}</a>

@@ -15,6 +15,7 @@ vi.mock('@/lib/auth-client', () => ({
     twoFactor: { enable: vi.fn(), verifyTotp: vi.fn(), disable: vi.fn() },
   },
 }));
+vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,qr') } }));
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 
@@ -67,7 +68,7 @@ async function openSetup() {
   return user;
 }
 
-it('enrolls only on request and shows the secret and recovery codes, never a QR image', async () => {
+it('enrolls only on request and shows the QR, secret and recovery codes', async () => {
   const user = userEvent.setup();
   show();
   const setup = await screen.findByRole('button', { name: 'Set up authenticator' });
@@ -75,9 +76,9 @@ it('enrolls only on request and shows the secret and recovery codes, never a QR 
   await user.type(screen.getByLabelText('Password'), 'correct horse');
   await user.click(setup);
   expect(client.twoFactor.enable).toHaveBeenCalledWith({ password: 'correct horse' });
+  expect(await screen.findByTestId('mfa-setup-qr')).toHaveAttribute('src', 'data:image/png;base64,qr');
   expect(await screen.findByTestId('mfa-setup-secret')).toHaveTextContent('JBSWY3DPEHPK3PXP');
   expect(screen.getByTestId('mfa-backup-codes')).toHaveTextContent('backup-one');
-  expect(screen.queryByRole('img')).toBeNull();
 });
 
 it('requires the password before enrolling', async () => {
