@@ -52,9 +52,16 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
       const result = await tx.execute<Record<string, unknown>>(sql`select * from api.whoami()`);
       const who = asWhoAmI(result.rows[0]);
       // Liveness signal for the admin "who is online" view. Best-effort: a
-      // failure here must never block the session read.
+      // failure here must never block the session read. It runs in a nested
+      // transaction (savepoint) because a failed statement aborts the whole
+      // transaction: the MFA write guard can reject this update for an admin
+      // without 2FA, and without the savepoint that would also kill browsing.
       if (who) {
-        await tx.execute(sql`select api.touch()`).catch(() => undefined);
+        await tx
+          .transaction(async (sp) => {
+            await sp.execute(sql`select api.touch()`);
+          })
+          .catch(() => undefined);
       }
       return who;
     },
