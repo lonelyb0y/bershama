@@ -97,7 +97,7 @@ export async function saveProduct(
   const api = await getApiClient();
   const errors: FieldError[] = [];
 
-  const sku = requiredString(form.get('sku'));
+  const sku = requiredString(form.get('sku')).toUpperCase();
   const nameEn = requiredString(form.get('nameEn'));
   const nameAr = requiredString(form.get('nameAr'));
 
@@ -105,6 +105,11 @@ export async function saveProduct(
   // pharmacies stock bilingual packaging, so a record with a single name cannot
   // be ordered against and a name is the one field that cannot be inferred.
   if (!sku) errors.push({ field: 'sku', message: 'A SKU is required' });
+  // The database enforces this pattern (products_sku_check); catch it here so
+  // the user sees which field is wrong instead of a raw constraint error.
+  else if (!/^[A-Z0-9][A-Z0-9._-]{1,31}$/.test(sku)) {
+    errors.push({ field: 'sku', message: 'SKU must be 2-32 characters: letters, digits, dot, underscore or hyphen' });
+  }
   if (!nameEn) errors.push({ field: 'nameEn', message: 'An English name is required' });
   if (!nameAr) errors.push({ field: 'nameAr', message: 'An Arabic name is required' });
 
@@ -317,15 +322,6 @@ export async function saveLocation(
   if (!nameAr) errors.push({ field: 'nameAr', message: 'An Arabic name is required' });
   if (!facilityId) errors.push({ field: 'facilityId', message: 'A facility is required' });
 
-  // A cold-store threshold above the warm threshold would silently produce a
-  // range that can never be satisfied, so the pair is checked here rather than
-  // left to a constraint nobody reads.
-  const minC = Number(optional(form.get('tempMinC')) ?? '');
-  const maxC = Number(optional(form.get('tempMaxC')) ?? '');
-  if (form.get('tempMinC') && form.get('tempMaxC') && minC > maxC) {
-    errors.push({ field: 'tempMaxC', message: 'The maximum cannot be below the minimum' });
-  }
-
   if (errors.length > 0) return { ok: false, errors };
 
   const row = {
@@ -333,9 +329,6 @@ export async function saveLocation(
     code,
     name_en: nameEn,
     name_ar: nameAr,
-    kind: requiredString(form.get('kind')) || 'AMBIENT',
-    temp_min_c: form.get('tempMinC') ? minC : null,
-    temp_max_c: form.get('tempMaxC') ? maxC : null,
     is_active: form.get('isActive') !== 'off',
   };
 
@@ -346,18 +339,12 @@ export async function saveLocation(
           p_code: row.code,
           p_name_en: row.name_en,
           p_name_ar: row.name_ar,
-          p_kind: row.kind,
-          ...(row.temp_min_c === null ? {} : { p_temp_min_c: row.temp_min_c }),
-          ...(row.temp_max_c === null ? {} : { p_temp_max_c: row.temp_max_c }),
         })
       : await api.rpc('create_location', {
           p_code: row.code,
           p_facility_id: row.facility_id,
           p_name_en: row.name_en,
           p_name_ar: row.name_ar,
-          p_kind: row.kind,
-          ...(row.temp_min_c === null ? {} : { p_temp_min_c: row.temp_min_c }),
-          ...(row.temp_max_c === null ? {} : { p_temp_max_c: row.temp_max_c }),
         });
 
   if (error) {

@@ -359,9 +359,6 @@ export default async function ProductsPage({
                 code: t('form.code'),
                 nameEn: t('form.nameEn'),
                 nameAr: t('form.nameAr'),
-                kind: t('form.kind'),
-                tempMinC: t('form.tempMinC'),
-                tempMaxC: t('form.tempMaxC'),
                 isActive: t('form.isActive'),
               }}
             />
