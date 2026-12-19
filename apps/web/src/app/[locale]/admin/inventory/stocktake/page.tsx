@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { redirect } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { CountSheet } from '@/components/stocktake/count-sheet';
 import { submitStocktakeAction } from './actions';
@@ -30,17 +32,17 @@ export default async function StocktakePage({
     redirect(`/${locale}/login`);
   }
 
-  const supabase = await getSupabase();
   const { location: locationId } = await searchParams;
 
-  const { data: locations } = await supabase
-    .from('storage_locations')
-    .select('id, code, name_en, name_ar, kind')
-    .eq('is_active', true)
-    .neq('kind', 'IN_TRANSIT')
-    .order('code');
-
-  const locationRows: LocationRow[] = (locations ?? []) as LocationRow[];
+  const locationRows = await withUserSession((tx) =>
+    queryRows<LocationRow>(
+      tx,
+      sql`select id, code, name_en, name_ar, kind
+          from storage_locations
+          where is_active and kind <> 'IN_TRANSIT'
+          order by code`,
+    ),
+  );
 
   if (locationRows.length === 0) {
     return (
@@ -56,31 +58,45 @@ export default async function StocktakePage({
   const selectedLocationId = locationId || locationRows[0].id;
   const selectedLocation = locationRows.find((l) => l.id === selectedLocationId) ?? locationRows[0];
 
-  const { data: balances } = await supabase
-    .from('stock_balances')
-    .select('batch_id, qty_on_hand')
-    .eq('location_id', selectedLocationId)
-    .gt('qty_on_hand', 0);
-
-  const balanceRows: BalanceRow[] = (balances ?? []) as BalanceRow[];
-
-  const { data: batches } = await supabase
-    .from('batches')
-    .select('id, lot_number, expiry_date, status, product_id')
-    .is('deleted_at', null)
-    .in(
-      'id',
-      balanceRows.map((b) => b.batch_id),
+  const { balanceRows, batchRows, productRows } = await withUserSession(async (tx) => {
+    const balanceRows = await queryRows<BalanceRow>(
+      tx,
+      sql`select batch_id, qty_on_hand
+          from stock_balances
+          where location_id = ${selectedLocationId} and qty_on_hand > 0`,
     );
 
-  const batchRows: BatchRow[] = (batches ?? []) as BatchRow[];
+    const batchIds = balanceRows.map((b) => b.batch_id);
+    const batchRows =
+      batchIds.length === 0
+        ? []
+        : await queryRows<BatchRow>(
+            tx,
+            sql`select id, lot_number, expiry_date, status, product_id
+                from batches
+                where deleted_at is null
+                and id in (${sql.join(
+                  batchIds.map((id) => sql`${id}`),
+                  sql`, `,
+                )})`,
+          );
 
-  const { data: products } = await supabase
-    .from('products')
-    .select('id, name_en, name_ar')
-    .in('id', batchRows.map((b) => b.product_id));
+    const productIds = batchRows.map((b) => b.product_id);
+    const productRows =
+      productIds.length === 0
+        ? []
+        : await queryRows<ProductRow>(
+            tx,
+            sql`select id, name_en, name_ar
+                from products
+                where id in (${sql.join(
+                  productIds.map((id) => sql`${id}`),
+                  sql`, `,
+                )})`,
+          );
 
-  const productRows: ProductRow[] = (products ?? []) as ProductRow[];
+    return { balanceRows, batchRows, productRows };
+  });
 
   const productName = new Map(
     productRows.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),

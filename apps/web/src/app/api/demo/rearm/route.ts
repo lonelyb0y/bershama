@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { getSession } from '@/lib/session';
-import { getSupabaseApi } from '@/lib/supabase/server';
+import { getApiClient } from '@/lib/api/rpc';
 
 /**
  * Re-arm the demo delivery run.
@@ -71,10 +71,12 @@ async function rearm() {
     );
   }
 
-  // The caller's own session, through the same `api`-schema client the rest of the
-  // application uses. `getSupabaseApi()` is bound to the request cookies.
-  const supabase = await getSupabaseApi();
-  const { data, error } = await supabase.rpc('reset_demo_run');
+  // The caller's own session, through the same api client the rest of the
+  // application uses.
+  const api = await getApiClient();
+  // `rows`, not `rpc`: reset_demo_run returns a table, and the caller reads the
+  // first row of a set.
+  const { data, error } = await api.rows('reset_demo_run');
 
   if (error) {
     // The message is passed through: it comes from our own function, and "no demo run

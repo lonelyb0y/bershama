@@ -15,8 +15,10 @@
  */
 
 import { revalidatePath } from 'next/cache';
+import { sql } from 'drizzle-orm';
 
-import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
+import { getApiClient } from '@/lib/api/rpc';
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { getLocale } from 'next-intl/server';
 import type { Locale } from '@/i18n/routing';
@@ -86,7 +88,7 @@ export async function addRequisitionLine(
   form: FormData,
 ): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
 
   const requisitionId = String(form.get('requisitionId') ?? '');
   const productId = String(form.get('productId') ?? '');
@@ -115,7 +117,7 @@ export async function removeRequisitionLine(
   form: FormData,
 ): Promise<void> {
   const locale = (await getLocale()) as Locale;
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
 
   const lineId = String(form.get('lineId') ?? '');
   if (!lineId) return;
@@ -134,7 +136,7 @@ export async function createRequisition(
   form: FormData,
 ): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
 
   const facilityId = String(form.get('facilityId') ?? '');
   const justification = String(form.get('justification') ?? '');
@@ -146,15 +148,18 @@ export async function createRequisition(
     return fail('form', 'forbidden');
   }
   if (session.role === 'PHARMACY_MANAGER') {
-    const supabase = await getSupabase();
-    const { data: facility, error } = await supabase.from('facilities')
-      .select('id')
-      .eq('id', facilityId)
-      .eq('tenant_id', session.tenantId)
-      .eq('kind', 'PHARMACY')
-      .eq('is_active', true)
-      .maybeSingle();
-    if (error || !facility) return fail('facility', 'facilityRequired');
+    const [facility] = await withUserSession((tx) =>
+      queryRows<{ id: string }>(
+        tx,
+        sql`select id from facilities
+            where id = ${facilityId}
+              and tenant_id = ${session.tenantId}
+              and kind = 'PHARMACY'
+              and is_active
+            limit 1`,
+      ),
+    );
+    if (!facility) return fail('facility', 'facilityRequired');
   }
 
   const { data, error } = await api.rpc('create_requisition', {
@@ -175,7 +180,7 @@ export async function submitRequisition(
   form: FormData,
 ): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
 
   const { error } = await api.rpc('submit_requisition', {
     p_requisition_id: String(form.get('requisitionId') ?? ''),
@@ -201,7 +206,7 @@ export async function approveRequisition(
   form: FormData,
 ): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
 
   const { error } = await api.rpc('allocate_requisition', {
     p_requisition_id: String(form.get('requisitionId') ?? ''),
@@ -218,7 +223,7 @@ export async function rejectRequisition(
   form: FormData,
 ): Promise<RequisitionActionResult> {
   const locale = (await getLocale()) as Locale;
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
 
   const note = String(form.get('note') ?? '').trim();
   if (!note) return fail('note', 'reasonRequired');

@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { formatMoney, formatQuantity, daysToExpiry } from '@/lib/format';
@@ -16,9 +18,6 @@ type ProductRow = Database['public']['Tables']['products']['Row'];
 type RequisitionRow = Database['public']['Tables']['requisitions']['Row'];
 type FacilityRow = Database['public']['Tables']['facilities']['Row'];
 
-async function asRowsSafe<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
 
 export default async function AdminDashboard({
   params,
@@ -38,40 +37,70 @@ export default async function AdminDashboard({
 
   if (!ROLES_BY_SURFACE.admin.includes(session.role)) notFound();
 
-  const supabase = await getSupabase();
   const today = new Date();
   const todayIso = today.toISOString().slice(0, 10);
   const horizonIso = new Date(today.getTime() + days * 86_400_000).toISOString().slice(0, 10);
 
   // Seven reads, in parallel.
-  const [products, batches, balances, expiringBatches, requisitions, auditLog, facilities] =
-    await Promise.all([
-      supabase.from('products').select('id, name_en, name_ar, generic_name_en, generic_name_ar, is_active').eq('is_active', true),
-      supabase
-        .from('batches')
-        .select('id, lot_number, expiry_date, status, product_id, unit_cost_minor')
-        .is('deleted_at', null),
-      supabase.from('stock_balances').select('location_id, batch_id, qty_on_hand').gt('qty_on_hand', 0),
-      supabase
-        .from('batches')
-        .select('id, lot_number, expiry_date, status, product_id')
-        .is('deleted_at', null)
-        .in('status', ['RELEASED', 'QUARANTINED'])
-        .gte('expiry_date', todayIso)
-        .lte('expiry_date', horizonIso),
-      supabase.from('requisitions').select('id, code, status, requested_at, facility_id').order('requested_at', { ascending: false }).limit(10),
-      supabase.from('audit_logs').select('action, entity_type, entity_id, created_at, user_id').order('created_at', { ascending: false }).limit(8),
-      supabase.from('facilities').select('id, name_en, name_ar, is_active').eq('is_active', true),
-    ]);
+  const [
+    productList,
+    batchList,
+    balanceList,
+    expiringList,
+    requisitionList,
+    auditList,
+    facilityList,
+  ] = await withUserSession((tx) =>
+    Promise.all([
+      queryRows<ProductRow>(
+        tx,
+        sql`select id, name_en, name_ar, generic_name_en, generic_name_ar, is_active
+            from products where is_active`,
+      ),
+      queryRows<BatchRow>(
+        tx,
+        sql`select id, lot_number, expiry_date, status, product_id, unit_cost_minor
+            from batches where deleted_at is null`,
+      ),
+      queryRows<BalanceRow>(
+        tx,
+        sql`select location_id, batch_id, qty_on_hand from stock_balances where qty_on_hand > 0`,
+      ),
+      queryRows<BatchRow>(
+        tx,
+        sql`select id, lot_number, expiry_date, status, product_id
+            from batches
+            where deleted_at is null
+              and status in ('RELEASED', 'QUARANTINED')
+              and expiry_date >= ${todayIso}
+              and expiry_date <= ${horizonIso}`,
+      ),
+      queryRows<RequisitionRow>(
+        tx,
+        sql`select id, code, status, requested_at, facility_id
+            from requisitions order by requested_at desc limit 10`,
+      ),
+      queryRows<{
+        action: string;
+        entity_type: string;
+        entity_id: string;
+        created_at: string;
+        user_id: string;
+      }>(
+        tx,
+        // `audit_logs` records `occurred_at` and `actor_user_id` (the generated
+        // types were stale); aliased to the field names the panel renders.
+        sql`select action, entity_type, entity_id, occurred_at as created_at,
+                   coalesce(actor_user_id::text, '') as user_id
+            from audit_logs order by occurred_at desc limit 8`,
+      ),
+      queryRows<FacilityRow>(
+        tx,
+        sql`select id, name_en, name_ar, is_active from facilities where is_active`,
+      ),
+    ]),
+  );
 
-  const productList = await asRowsSafe<ProductRow>(products);
-  const batchList = await asRowsSafe<BatchRow>(batches);
-  const balanceList = await asRowsSafe<BalanceRow>(balances);
-  const expiringList = await asRowsSafe<BatchRow>(expiringBatches);
-  const requisitionList = await asRowsSafe<RequisitionRow>(requisitions);
-  const auditList = await asRowsSafe<{ action: string; entity_type: string; entity_id: string; created_at: string; user_id: string }>(auditLog);
-
-  const facilityList = await asRowsSafe<FacilityRow>(facilities);
   const facilityName = new Map(
     facilityList.map((f) => [f.id, locale === 'ar' ? f.name_ar : f.name_en]),
   );

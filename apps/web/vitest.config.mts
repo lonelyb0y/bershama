@@ -28,6 +28,13 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
 
     setupFiles: ['./vitest.setup.ts'],
+
+    // DB-backed tests share one Postgres database and mutate it (the auth
+    // integration test provisions and deletes a tenant), so running their files
+    // in parallel makes them race. When DATABASE_URL is present - the
+    // `node --env-file=... vitest run` invocation - serialize files. The pure
+    // unit suite keeps its parallelism.
+    fileParallelism: !process.env.DATABASE_URL,
   },
   resolve: {
     alias: {

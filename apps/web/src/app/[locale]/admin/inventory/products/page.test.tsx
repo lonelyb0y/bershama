@@ -9,29 +9,30 @@ const fixtures = vi.hoisted(() => ({
   rpc: vi.fn(),
 }));
 
-vi.mock('@/lib/supabase/server', () => ({
-  getSupabaseApi: async () => ({ rpc: fixtures.rpc }),
-  getSupabase: async () => ({
-    from: (table: string) => {
-      let columns = '*';
-      const filters: [string, unknown][] = [];
-      const result = () => {
-        const rows = table === 'products' ? fixtures.products : table === 'dosage_forms' ? fixtures.forms : [];
-        return { data: rows.filter((row) => filters.every(([key, value]) => row[key] === value))
-          .map((row) => columns === '*' ? row : Object.fromEntries(
-            columns.split(',').map((key) => [key.trim(), row[key.trim()]]),
-          )), error: null };
-      };
-      const query = {
-        select: (value: string) => { columns = value; return query; },
-        eq: (key: string, value: unknown) => { filters.push([key, value]); return query; },
-        order: () => query,
-        limit: async () => result(),
-        then: (resolve: (value: ReturnType<typeof result>) => unknown) => Promise.resolve(result()).then(resolve),
-      };
-      return query;
-    },
-  }),
+vi.mock('@/lib/data', () => ({
+  withUserSession: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+  // A stand-in for Drizzle's sql template: the literal chunks say which table,
+  // and the bound parameters carry the filters.
+  queryRows: async (_tx: unknown, query: { queryChunks: Array<{ value: unknown }> }) => {
+    const text = query.queryChunks
+      .filter((chunk) => Array.isArray(chunk.value))
+      .map((chunk) => (chunk.value as string[]).join(''))
+      .join(' ');
+    const params = query.queryChunks
+      .filter((chunk) => !Array.isArray(chunk.value))
+      // Bound parameters are String wrappers, so String() reads the value.
+      .map((chunk) => String(chunk));
+    if (text.includes('from dosage_forms')) return fixtures.forms;
+    if (text.includes('from facilities')) return [];
+    if (text.includes('where id =')) {
+      return fixtures.products.filter((row) => row.id === params[0]);
+    }
+    return fixtures.products;
+  },
+}));
+vi.mock('@/lib/api/rpc', () => ({
+  getApiClient: async () => ({ rpc: fixtures.rpc }),
+  toDbError: (error: { message: string; code?: string }) => error,
 }));
 vi.mock('@/lib/session', () => ({ getSession: async () => ({ role: 'TENANT_ADMIN' }) }));
 vi.mock('next-intl/server', () => ({

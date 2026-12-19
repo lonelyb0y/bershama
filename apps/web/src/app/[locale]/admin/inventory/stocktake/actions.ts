@@ -12,7 +12,7 @@
 // "500 Internal Server Error" from the caller's point of view, and there is no
 // way to assert which line failed or why.
 
-import { getSupabaseApi } from '@/lib/supabase/server';
+import { getApiClient } from '@/lib/api/rpc';
 import { stockTake } from '@/lib/api/inventory';
 import {
   submitStocktake,
@@ -50,17 +50,15 @@ export async function submitStocktakeAction(
   lines: SheetLine[],
 ): Promise<StocktakeSubmission> {
   const locale = (await getLocale()) as Locale;
-  // The api-schema client, not the public one. api.stock_take is reached by profile
-  // headers rather than by a schema-qualified path, so the client has to be addressed
-  // to `api` -- and handing this one the public client is what produced a 42501 on
-  // every stocktake line, which the sheet reported as "Something went wrong".
-  const supabase = await getSupabaseApi();
+  // getApiClient resolves every function name against the api schema inside
+  // the caller's RLS session - the one client, with no schema to choose wrong.
+  const api = await getApiClient();
 
   // Typed as the sheet's Poster rather than as stockTake's own input type, so
   // the narrowing the sheet promises is preserved through to the call. Passing
   // the wider StocktakeInput here is what the compiler rejected: it allows
   // countedQty to be undefined, which the sheet has already ruled out.
-  const poster: Poster = (input) => stockTake(supabase, locale, input);
+  const poster: Poster = (input) => stockTake(api, locale, input);
 
   const result = await submitStocktake(locationId, lines, { locale, poster });
 

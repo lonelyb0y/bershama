@@ -16,7 +16,7 @@
 
 import { revalidatePath } from 'next/cache';
 
-import { getSupabaseApi } from '@/lib/supabase/server';
+import { getApiClient } from '@/lib/api/rpc';
 import type { Locale } from '@/i18n/routing';
 import { toApiError, ok, type ApiResult } from '@/lib/api/result';
 
@@ -43,7 +43,7 @@ export async function acknowledgeAlertAction(
   const locale = localeOf(formData);
   const alertId = String(formData.get('alertId') ?? '');
 
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('ack_alert', {
     p_alert_id: alertId,
     p_note: String(formData.get('note') ?? ''),
@@ -68,7 +68,7 @@ export async function resolveAlertAction(
   const locale = localeOf(formData);
   const alertId = String(formData.get('alertId') ?? '');
 
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('resolve_alert', {
     p_alert_id: alertId,
     p_note: String(formData.get('note') ?? ''),
@@ -86,7 +86,7 @@ export async function runAlertScanAction(
 ): Promise<ApiResult<null>> {
   const locale = localeOf(formData);
 
-  const api = await getSupabaseApi();
+  const api = await getApiClient();
   const { error } = await api.rpc('run_alert_scan');
 
   if (error) return toApiError(error, locale);

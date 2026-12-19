@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { rpc, getSession, from, revalidatePath } = vi.hoisted(() => ({
-  rpc: vi.fn(), getSession: vi.fn(), from: vi.fn(), revalidatePath: vi.fn(),
+const { rpc, getSession, queryRows, revalidatePath } = vi.hoisted(() => ({
+  rpc: vi.fn(), getSession: vi.fn(), queryRows: vi.fn(), revalidatePath: vi.fn(),
 }));
-vi.mock('@/lib/supabase/server', () => ({
-  getSupabaseApi: async () => ({ rpc }),
-  getSupabase: async () => ({ from }),
+vi.mock('@/lib/api/rpc', () => ({ getApiClient: async () => ({ rpc }) }));
+vi.mock('@/lib/data', () => ({
+  withUserSession: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+  queryRows,
 }));
 vi.mock('@/lib/session', () => ({ getSession }));
 vi.mock('next-intl/server', () => ({ getLocale: async () => 'en' }));
@@ -35,20 +36,29 @@ beforeEach(() => {
   vi.clearAllMocks();
   getSession.mockResolvedValue(session);
   rpc.mockResolvedValue({ data: { id: 'draft-id' }, error: null });
-  from.mockImplementation(() => {
-    const filters: Record<string, unknown> = {};
-    const query = {
-      select: () => query,
-      eq: (key: string, value: unknown) => { filters[key] = value; return query; },
-      maybeSingle: async () => ({
-        data: facilities.find((row) =>
-          Object.entries(filters).every(([key, value]) => row[key as keyof typeof row] === value),
-        ) ?? null,
-        error: null,
-      }),
-    };
-    return query;
-  });
+  // The facility lookup is SQL now, so the fake reads the query: the literal
+  // chunks decide which conditions apply and the bound parameters carry the
+  // values. Dropping a condition from the statement makes the fake looser, and
+  // the tests below fail - which is the point.
+  queryRows.mockImplementation(
+    async (_tx: unknown, query: { queryChunks: Array<{ value: unknown }> }) => {
+      const text = query.queryChunks
+        .filter((chunk) => Array.isArray(chunk.value))
+        .map((chunk) => (chunk.value as string[]).join(''))
+        .join(' ');
+      const [id, tenantId] = query.queryChunks
+        .filter((chunk) => !Array.isArray(chunk.value))
+        .map((chunk) => String(chunk));
+      const row = facilities.find(
+        (f) =>
+          f.id === id &&
+          (!text.includes('tenant_id =') || f.tenant_id === tenantId) &&
+          (!text.includes("kind = 'PHARMACY'") || f.kind === 'PHARMACY') &&
+          (!text.includes('is_active') || f.is_active),
+      );
+      return row ? [{ id: row.id }] : [];
+    },
+  );
 });
 
 describe('pharmacy create boundary', () => {

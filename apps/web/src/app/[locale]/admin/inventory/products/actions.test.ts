@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { rpc, insert } = vi.hoisted(() => ({
+const { rpc, queryRows } = vi.hoisted(() => ({
   rpc: vi.fn(),
-  insert: vi.fn(),
+  queryRows: vi.fn(),
 }));
-vi.mock('@/lib/supabase/server', () => ({
-  getSupabaseApi: async () => ({ rpc }),
-  getSupabase: async () => ({ from: () => ({ insert }) }),
+vi.mock('@/lib/api/rpc', () => ({
+  getApiClient: async () => ({ rpc }),
+  toDbError: (error: { message: string; code?: string }) => error,
+}));
+vi.mock('@/lib/data', () => ({
+  withUserSession: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+  queryRows,
 }));
 vi.mock('@/lib/session', () => ({
   getSession: async () => ({ tenantId: 'tenant' }),
@@ -28,14 +32,18 @@ function productForm() {
 beforeEach(() => {
   vi.clearAllMocks();
   rpc.mockResolvedValue({ error: null });
-  insert.mockReturnValue({
-    select: () => ({
-      single: async () => ({
-        data: { id: '12345678-1234-4234-8234-123456789abc', name_en: 'Custom', name_ar: 'مخصص' },
-        error: null,
-      }),
-    }),
-  });
+  // Echo the inserted names back, so the test sees the values that would have
+  // reached the database rather than the shape of the SQL.
+  queryRows.mockImplementation(
+    async (_tx: unknown, query: { queryChunks: Array<{ value: unknown }> }) => {
+      const params = query.queryChunks
+        .filter((chunk) => !Array.isArray(chunk.value))
+        // Bound parameters are String wrappers, so String() reads the value.
+        .map((chunk) => String(chunk));
+      const [, , nameEn, nameAr] = params;
+      return [{ id: '12345678-1234-4234-8234-123456789abc', name_en: nameEn, name_ar: nameAr }];
+    },
+  );
 });
 
 describe('product action boundary', () => {
@@ -77,13 +85,12 @@ describe('dosage form action boundary', () => {
     const result = await addDosageForm(input as Parameters<typeof addDosageForm>[0]);
     expect(result.ok).toBe(false);
     expect(result.message).toBeTruthy();
-    expect(insert).not.toHaveBeenCalled();
+    expect(queryRows).not.toHaveBeenCalled();
   });
 
   it('accepts and trims names at the length bound', async () => {
-    expect((await addDosageForm({ nameEn: ` ${'x'.repeat(200)} `, nameAr: ' مخصص ' })).ok).toBe(true);
-    expect(insert).toHaveBeenCalledWith(expect.objectContaining({
-      name_en: 'x'.repeat(200), name_ar: 'مخصص',
-    }));
+    const result = await addDosageForm({ nameEn: ` ${'x'.repeat(200)} `, nameAr: ' مخصص ' });
+    expect(result.ok).toBe(true);
+    expect(result.form).toMatchObject({ nameEn: 'x'.repeat(200), nameAr: 'مخصص' });
   });
 });

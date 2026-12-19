@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { Link, type Locale } from '@/i18n/routing';
@@ -23,24 +25,47 @@ export default async function PharmacyRequisitionPage({
   if (!open) notFound();
 
   const t = await getTranslations('requisitions');
-  const supabase = await getSupabase();
-  const { data: request, error } = await supabase.from('requisitions')
-    .select('id, code, facility_id, status, justification, requested_by')
-    .eq('tenant_id', session.tenantId).eq('id', open).maybeSingle();
-  if (error || !request) notFound();
+  const { request, lineList, productList, facility } = await withUserSession(async (tx) => {
+    const [request] = await queryRows<{
+      id: string;
+      code: string;
+      facility_id: string;
+      status: string;
+      justification: string | null;
+      requested_by: string | null;
+    }>(
+      tx,
+      sql`select id, code, facility_id, status, justification, requested_by
+          from requisitions
+          where tenant_id = ${session.tenantId} and id = ${open}
+          limit 1`,
+    );
+    if (!request) return { request: null, lineList: [], productList: [], facility: null };
 
-  const [lines, products, facility] = await Promise.all([
-    supabase.from('requisition_lines')
-      .select('id, product_id, qty_requested')
-      .eq('tenant_id', session.tenantId).eq('requisition_id', request.id),
-    supabase.from('products').select('id, sku, name_en, name_ar')
-      .eq('tenant_id', session.tenantId).eq('is_active', true),
-    supabase.from('facilities').select('name_en, name_ar')
-      .eq('tenant_id', session.tenantId).eq('id', request.facility_id).maybeSingle(),
-  ]);
-  if (lines.error || products.error || facility.error) throw new Error('Unable to load requisition');
-  const lineList = lines.data ?? [];
-  const productList = products.data ?? [];
+    const [lineList, productList, facility] = await Promise.all([
+      queryRows<{ id: string; product_id: string; qty_requested: number }>(
+        tx,
+        sql`select id, product_id, qty_requested
+            from requisition_lines
+            where tenant_id = ${session.tenantId} and requisition_id = ${request.id}`,
+      ),
+      queryRows<{ id: string; sku: string; name_en: string; name_ar: string }>(
+        tx,
+        sql`select id, sku, name_en, name_ar
+            from products
+            where tenant_id = ${session.tenantId} and is_active`,
+      ),
+      queryRows<{ name_en: string; name_ar: string | null }>(
+        tx,
+        sql`select name_en, name_ar
+            from facilities
+            where tenant_id = ${session.tenantId} and id = ${request.facility_id}
+            limit 1`,
+      ),
+    ]);
+    return { request, lineList, productList, facility: facility[0] ?? null };
+  });
+  if (!request) notFound();
   const productNames = new Map(productList.map((product) => [
     product.id, locale === 'ar' ? product.name_ar : product.name_en,
   ]));
@@ -52,7 +77,7 @@ export default async function PharmacyRequisitionPage({
       <header className="space-y-2">
         <h1 className="pf-display text-xl font-semibold">{request.code}</h1>
         <p role="status">{t(`status.${request.status}`)}</p>
-        <p>{locale === 'ar' ? (facility.data?.name_ar ?? facility.data?.name_en) : facility.data?.name_en}</p>
+        <p>{locale === 'ar' ? (facility?.name_ar ?? facility?.name_en) : facility?.name_en}</p>
         {request.justification && <p>{request.justification}</p>}
       </header>
 

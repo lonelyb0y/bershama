@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { Link } from '@/i18n/routing';
@@ -12,9 +14,6 @@ import { AlertList } from './alert-list';
 
 type DbAlertRow = Database['public']['Tables']['alert_events']['Row'];
 
-async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, WARN: 1, INFO: 2 };
 
@@ -39,18 +38,17 @@ export default async function AlertsPage({
 
   if (!ROLES_BY_SURFACE.admin.includes(session.role)) notFound();
 
-  const supabase = await getSupabase();
-
-  const { data } = await supabase
-    .from('alert_events')
-    .select(
-      'id, type, severity, status, entity_type, entity_id, message, data, occurrences, first_seen_at, last_seen_at',
-    )
-    .in('status', ['OPEN', 'ACK', 'RESOLVED'])
-    .order('first_seen_at', { ascending: false })
-    .limit(200);
-
-  const rows = await asRows<DbAlertRow>({ data } as { data: unknown });
+  const rows = await withUserSession((tx) =>
+    queryRows<DbAlertRow>(
+      tx,
+      sql`select id, type, severity, status, entity_type, entity_id, message, data,
+                 occurrences, first_seen_at, last_seen_at
+          from alert_events
+          where status in ('OPEN', 'ACK', 'RESOLVED')
+          order by first_seen_at desc
+          limit 200`,
+    ),
+  );
 
   const openCount = rows.filter((r) => r.status === 'OPEN').length;
   const resolvedCount = rows.filter((r) => r.status === 'RESOLVED').length;

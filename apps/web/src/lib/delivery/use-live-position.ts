@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-import { getSupabaseApiClient } from '@/lib/supabase/client';
+import { reportPositionAction } from '@/lib/delivery/position-actions';
 
 /**
  * Report this device's position while a run is in progress.
@@ -66,33 +66,21 @@ export function useLivePosition({
     let cancelled = false;
 
     const send = (latitude: number, longitude: number, recordedAt: string) => {
-      // The *api* client, not the browser one. Every write in this system goes through an
-      // api.* function rather than a table, and supabase-js resolves an unqualified rpc()
-      // name against the public schema -- which has no report_position in it. The public
-      // client therefore fails with "Could not find the function
-      // public.report_position in the schema cache", which reads like an unapplied
-      // migration and is really a missing schema qualifier.
-      const supabase = getSupabaseApiClient();
-      void supabase
-        .rpc('report_position', {
-          p_trip_id: tripId,
-          p_latitude: latitude,
-          p_longitude: longitude,
-          p_recorded_at: recordedAt,
-        })
-        .then(
-          ({ error }: { error: { message: string } | null }) => {
-            // A refusal here is not worth surfacing to a driver mid-run: the run does not
-            // depend on it, and an error banner about a map marker is noise on a screen
-            // somebody is reading at a traffic light. It is logged so it is diagnosable.
-            if (error) console.warn('[live-position] not reported:', error.message);
-            else if (!cancelled) setLastSentAt(recordedAt);
-          },
-          (failure: unknown) => {
-            // Offline is the normal case on a delivery run, not an exception.
-            console.warn('[live-position] not reported:', failure);
-          },
-        );
+      // A server action, not a browser database client: api.report_position
+      // authorizes the driver and the trip inside the database.
+      void reportPositionAction({ tripId, latitude, longitude, recordedAt }).then(
+        (result: { ok: boolean; message?: string }) => {
+          // A refusal here is not worth surfacing to a driver mid-run: the run does not
+          // depend on it, and an error banner about a map marker is noise on a screen
+          // somebody is reading at a traffic light. It is logged so it is diagnosable.
+          if (!result.ok) console.warn('[live-position] not reported:', result.message);
+          else if (!cancelled) setLastSentAt(recordedAt);
+        },
+        (failure: unknown) => {
+          // Offline is the normal case on a delivery run, not an exception.
+          console.warn('[live-position] not reported:', failure);
+        },
+      );
     };
 
     const poll = () => {

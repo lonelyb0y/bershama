@@ -4,7 +4,8 @@ import { useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { authClient } from '@/lib/auth-client';
+import { provisionTenantAction } from '@/lib/auth-actions';
 import { getRecaptchaToken } from '@/lib/recaptcha';
 import { verifyRecaptchaTokenViaRoute } from '@/lib/recaptcha-verify';
 import { assessPassword, MIN_LENGTH } from '@/lib/password';
@@ -44,7 +45,6 @@ const STRENGTH_COLOURS = [
 export function SignupForm({ locale }: { locale: string }) {
   const t = useTranslations('signup');
   const router = useRouter();
-  const supabase = getSupabaseBrowserClient();
 
   const [orgName, setOrgName] = useState('');
   const [fullName, setFullName] = useState('');
@@ -76,7 +76,7 @@ export function SignupForm({ locale }: { locale: string }) {
     setIsPending(true);
     try {
       // Same order and same reasoning as sign-in: a token per submission, then the
-      // server's verdict, and only then does Supabase hear about it. An open registration
+      // server's verdict, and only then does Better Auth hear about it. An open registration
       // endpoint is exactly where automated account-farming points, and checking after
       // signUp would mean the accounts were already created when we decided to refuse.
       const token = await getRecaptchaToken('signup');
@@ -86,55 +86,47 @@ export function SignupForm({ locale }: { locale: string }) {
         return;
       }
 
-      const { data, error: signUpError } = await supabase.auth.signUp({
+      const { data, error: signUpError } = await authClient.signUp.email({
         email,
         password,
-        options: {
-          emailRedirectTo: `${window.location.origin}/${locale}/setup`,
-          // Supabase sends a session back immediately when email confirmation is off,
-          // and withholds it when it is on. Both paths are handled below rather than
-          // assumed.
-          data: { full_name: fullName, org_name: orgName },
-        },
+        name: fullName,
       });
 
       if (signUpError) {
-        // Supabase's own reasons, mapped rather than flattened into "try again". Every one
-        // of these is a real configuration state the person can act on or report, and
-        // "Something went wrong" is how a misconfigured project gets shipped instead of
-        // diagnosed.
+        // Better Auth's own reasons, mapped rather than flattened into "try again".
+        // Every one of these is a real state the person can act on or report, and
+        // "Something went wrong" is how a misconfigured auth server gets shipped
+        // instead of diagnosed.
         //
-        //   "Signups not allowed for otp"  -> Allow new users to sign up is still off
-        //   rate limit / security purposes -> too many attempts from this address
-        //   already registered            -> this address has an account
+        //   USER_ALREADY_EXISTS   -> this address has an account
+        //   rate limit            -> too many attempts from this address
         //
-        // The raw message is logged regardless. It costs nothing and it is the difference
-        // between a five-minute diagnosis and an afternoon.
-        const reason = signUpError.message.toLowerCase();
-        console.error('[signup] supabase refused signUp:', signUpError.message);
+        // The raw message is logged regardless. It costs nothing and it is the
+        // difference between a five-minute diagnosis and an afternoon.
+        const reason = (signUpError.message ?? '').toLowerCase();
+        console.error('[signup] Better Auth refused signUp:', signUpError.message ?? signUpError.code);
 
-        if (reason.includes('signups not allowed') || reason.includes('signups are disabled')) {
-          setError(t('signupsDisabled'));
-        } else if (reason.includes('rate limit') || reason.includes('security purposes')) {
-          setError(t('tooManyAttempts'));
-        } else if (reason.includes('already') || reason.includes('registered')) {
+        if (reason.includes('already') || signUpError.code === 'USER_ALREADY_EXISTS') {
           setError(t('emailTaken'));
+        } else if (reason.includes('rate') || reason.includes('too many')) {
+          setError(t('tooManyAttempts'));
+        } else if (reason.includes('disabled')) {
+          setError(t('signupsDisabled'));
         } else {
-          setError(`${t('failed')} (${signUpError.message})`);
+          setError(`${t('failed')} (${signUpError.message ?? signUpError.code})`);
         }
         return;
       }
 
-      if (!data.session) {
-        // Email confirmation is on, which is the correct production setting. They have an
-        // account and no organisation yet; /setup finishes the job once they click the
-        // link and sign in.
+      if (!data?.token) {
+        // Email confirmation is on: they have an account and no session yet.
+        // /setup finishes the job once they confirm and sign in.
         setAwaitingEmail(true);
         return;
       }
 
-      const tenantId = await provisionOrganisation();
-      if (!tenantId) return; // provisionOrganisation has already set the error
+      const provisioned = await provisionOrganisation();
+      if (!provisioned) return; // provisionOrganisation has already set the error
 
       router.push(`/${locale}/admin`);
       router.refresh();
@@ -146,23 +138,18 @@ export function SignupForm({ locale }: { locale: string }) {
   /**
    * Turn the fresh auth account into a real user.
    *
-   * Returns the new tenant id, or null after setting `error`. Kept separate from the
-   * submit handler because it is also what /setup calls, and two copies of a
+   * Returns true on success, or false after setting `error`. Kept separate from the
+   * submit handler because /setup does the same thing, and two copies of a
    * provisioning call would be two copies of the error messages too.
    */
-  async function provisionOrganisation(): Promise<string | null> {
-    const { data, error: rpcError } = await supabase.rpc('provision_tenant', {
-      p_org_name: orgName,
-      p_full_name: fullName,
-      p_country_code: 'EG',
-      p_timezone: 'Africa/Cairo',
-    });
+  async function provisionOrganisation(): Promise<boolean> {
+    const result = await provisionTenantAction({ orgName, fullName });
 
-    if (rpcError) {
+    if (!result.ok) {
       setError(t('provisionFailed'));
-      return null;
+      return false;
     }
-    return data as string;
+    return true;
   }
 
   if (awaitingEmail) {

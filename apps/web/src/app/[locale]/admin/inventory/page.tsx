@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { StatTile } from '@/components/ui/stat-tile';
 import { Badge, Ltr } from '@/components/ui/badge';
 import { getSession } from '@/lib/session';
@@ -68,15 +70,13 @@ type Inventory = {
  * the same number the component would have used.
  */
 async function loadInventory(locale: Locale): Promise<Inventory> {
-  const supabase = await getSupabase();
-
   const today = new Date();
   const todayIso = today.toISOString().slice(0, 10);
   const horizonIso = new Date(today.getTime() + 90 * 86_400_000).toISOString().slice(0, 10);
 
-  // Six reads, in parallel.
+  // Eight reads, in one RLS transaction, in parallel.
   //
-  // Not one query with six sub-selects: at this size either is instant, and
+  // Not one query with eight sub-selects: at this size either is instant, and
   // parallel reads read more clearly than a query whose shape is an optimisation
   // nobody asked for.
   //
@@ -85,77 +85,83 @@ async function loadInventory(locale: Locale): Promise<Inventory> {
   // view for it -- and because a view that only one screen uses is a view that
   // goes stale silently.
   const [products, batches, expiring, quarantined, locations, balances, lots, productList] =
-    await Promise.all([
-      supabase.from('products').select('id', { count: 'exact', head: true }).eq('is_active', true),
-      supabase.from('batches').select('id', { count: 'exact', head: true }).is('deleted_at', null),
-      // Expiring: released or quarantined stock that crosses its date inside the
-      // window. A RECALLED or DEPLETED lot is not "expiring soon" -- it is
-      // already out of the picture, and counting it would put a number on the
-      // screen that nobody can act on.
-      supabase
-        .from('batches')
-        .select('id', { count: 'exact', head: true })
-        .is('deleted_at', null)
-        .in('status', ['RELEASED', 'QUARANTINED'])
-        .gte('expiry_date', todayIso)
-        .lte('expiry_date', horizonIso),
-      supabase
-        .from('batches')
-        .select('id', { count: 'exact', head: true })
-        .is('deleted_at', null)
-        .eq('status', 'QUARANTINED'),
-      supabase
-        .from('storage_locations')
-        .select('id, code, name_en, name_ar, kind')
-        .eq('is_active', true),
-      supabase
-        .from('stock_balances')
-        .select('location_id, batch_id, qty_on_hand')
-        .gt('qty_on_hand', 0),
-      supabase
-        .from('batches')
-        .select('id, lot_number, expiry_date, status, unit_cost_minor, product_id')
-        .is('deleted_at', null),
-      supabase.from('products').select('id, name_en, name_ar'),
-    ]);
+    await withUserSession((tx) =>
+      Promise.all([
+        queryRows<{ count: number }>(
+          tx,
+          sql`select count(*)::int as count from products where is_active`,
+        ),
+        queryRows<{ count: number }>(
+          tx,
+          sql`select count(*)::int as count from batches where deleted_at is null`,
+        ),
+        // Expiring: released or quarantined stock that crosses its date inside the
+        // window. A RECALLED or DEPLETED lot is not "expiring soon" -- it is
+        // already out of the picture, and counting it would put a number on the
+        // screen that nobody can act on.
+        queryRows<{ count: number }>(
+          tx,
+          sql`select count(*)::int as count from batches
+              where deleted_at is null
+                and status in ('RELEASED', 'QUARANTINED')
+                and expiry_date >= ${todayIso}
+                and expiry_date <= ${horizonIso}`,
+        ),
+        queryRows<{ count: number }>(
+          tx,
+          sql`select count(*)::int as count from batches
+              where deleted_at is null and status = 'QUARANTINED'`,
+        ),
+        queryRows<{ id: string; code: string; name_en: string; name_ar: string }>(
+          tx,
+          sql`select id, code, name_en, name_ar from storage_locations where is_active`,
+        ),
+        queryRows<{ location_id: string; batch_id: string; qty_on_hand: number }>(
+          tx,
+          sql`select location_id, batch_id, qty_on_hand from stock_balances where qty_on_hand > 0`,
+        ),
+        queryRows<{
+          id: string;
+          lot_number: string;
+          expiry_date: string;
+          status: string;
+          unit_cost_minor: number;
+          product_id: string;
+        }>(
+          tx,
+          sql`select id, lot_number, expiry_date, status, unit_cost_minor, product_id
+              from batches where deleted_at is null`,
+        ),
+        queryRows<{ id: string; name_en: string; name_ar: string }>(
+          tx,
+          sql`select id, name_en, name_ar from products`,
+        ),
+      ]),
+    );
 
   const productName = new Map(
-    asRows<{ id: string; name_en: string; name_ar: string }>(productList).map((p) => [
-      p.id,
-      locale === 'ar' ? p.name_ar : p.name_en,
-    ]),
+    productList.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),
   );
 
-  const lotRows = asRows<{
-    id: string;
-    lot_number: string;
-    expiry_date: string;
-    status: string;
-    unit_cost_minor: number;
-    product_id: string;
-  }>(lots);
+  const lotRows = lots;
   const lotById = new Map(lotRows.map((l) => [l.id, l]));
 
   // ── per location: units, value, and the soonest expiry in it ────────────────
   const zones = new Map<string, Zone>(
-    asRows<{ id: string; code: string; name_en: string; name_ar: string }>(locations).map(
-      (l) => [
-        l.id,
-        {
-          id: l.id,
-          code: l.code,
-          name: locale === 'ar' ? l.name_ar : l.name_en,
-          units: 0,
-          valueMinor: 0,
-          soonestDays: null,
-        },
-      ],
-    ),
+    locations.map((l) => [
+      l.id,
+      {
+        id: l.id,
+        code: l.code,
+        name: locale === 'ar' ? l.name_ar : l.name_en,
+        units: 0,
+        valueMinor: 0,
+        soonestDays: null,
+      },
+    ]),
   );
 
-  const balanceRows = asRows<{ location_id: string; batch_id: string; qty_on_hand: number }>(
-    balances,
-  );
+  const balanceRows = balances;
 
   for (const balance of balanceRows) {
     const zone = zones.get(balance.location_id);
@@ -196,10 +202,10 @@ async function loadInventory(locale: Locale): Promise<Inventory> {
     }));
 
   return {
-    products: products.count ?? 0,
-    batches: batches.count ?? 0,
-    expiring: expiring.count ?? 0,
-    quarantined: quarantined.count ?? 0,
+    products: products[0]?.count ?? 0,
+    batches: batches[0]?.count ?? 0,
+    expiring: expiring[0]?.count ?? 0,
+    quarantined: quarantined[0]?.count ?? 0,
     zones: zoneList,
     atRisk,
     asOf: today.toLocaleString(locale),
@@ -442,8 +448,4 @@ function ExpiryBand({
       {t('days', { days })}
     </Badge>
   );
-}
-
-function asRows<T>(result: { data: unknown } | null): T[] {
-  return Array.isArray(result?.data) ? (result.data as T[]) : [];
 }

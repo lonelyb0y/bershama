@@ -1,7 +1,9 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { ProductForm } from '@/components/inventory/product-form';
@@ -32,44 +34,46 @@ export default async function ProductsPage({
 
   if (!ROLES_BY_SURFACE.admin.includes(session.role)) notFound();
 
-  const supabase = await getSupabase();
   const { q, edit } = await searchParams;
   const query = (q ?? '').trim();
   const editingId = edit === 'new' ? 'new' : edit ?? null;
 
-  let select = supabase
-    .from('products')
-    .select(
-      'id, sku, name_en, name_ar, generic_name_en, generic_name_ar, form, dosage_form_id, strength, strength_unit, uom, is_cold_chain, requires_prescription, is_active',
-    )
-    .order('name_en');
-
-  if (query !== '') {
-    const escaped = query.replace(/[%_]/g, (c) => `\\${c}`);
-    select = select.or(
-      `name_en.ilike.%${escaped}%,name_ar.ilike.%${escaped}%,sku.ilike.%${escaped}%,generic_name_en.ilike.%${escaped}%`,
-    );
-  }
-
-  const [productsResult, facilitiesResult, dosageFormsResult] = await Promise.all([
-    select.limit(200),
-    supabase.from('facilities').select('id, code, name_en, name_ar').eq('is_active', true),
-    supabase.from('dosage_forms').select('id, name_en, name_ar, is_active').order('name_en'),
-  ]);
-
-  let editingProduct: ProductRow[] | null = null;
-  if (editingId && editingId !== 'new') {
-    const result = await supabase
-      .from('products')
-      .select('*')
-      .eq('id', editingId)
-      .limit(1);
-    editingProduct = result.data;
-  }
-
-  const products = productsResult.data ?? [];
-  const facilities = facilitiesResult.data ?? [];
-  const dosageForms = dosageFormsResult.data ?? [];
+  const { products, facilities, dosageForms, editingProduct } = await withUserSession(
+    async (tx) => {
+      const pattern = `%${query.replace(/[%_]/g, (c) => `\\${c}`)}%`;
+      const [products, facilities, dosageForms, editingProduct] = await Promise.all([
+        queryRows<ProductRow>(
+          tx,
+          sql`select id, sku, name_en, name_ar, generic_name_en, generic_name_ar, form,
+                     dosage_form_id, strength, strength_unit, uom, is_cold_chain,
+                     requires_prescription, is_active
+              from products
+              ${
+                query !== ''
+                  ? sql`where name_en ilike ${pattern}
+                          or name_ar ilike ${pattern}
+                          or sku ilike ${pattern}
+                          or generic_name_en ilike ${pattern}`
+                  : sql``
+              }
+              order by name_en
+              limit 200`,
+        ),
+        queryRows<{ id: string; code: string; name_en: string; name_ar: string }>(
+          tx,
+          sql`select id, code, name_en, name_ar from facilities where is_active`,
+        ),
+        queryRows<{ id: string; name_en: string; name_ar: string; is_active: boolean }>(
+          tx,
+          sql`select id, name_en, name_ar, is_active from dosage_forms order by name_en`,
+        ),
+        editingId && editingId !== 'new'
+          ? queryRows<ProductRow>(tx, sql`select * from products where id = ${editingId} limit 1`)
+          : Promise.resolve(null),
+      ]);
+      return { products, facilities, dosageForms, editingProduct };
+    },
+  );
 
   const toProduct = (row: ProductRow): Product => ({
     id: row.id,

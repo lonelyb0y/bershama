@@ -17,8 +17,10 @@
  */
 
 import { revalidatePath } from 'next/cache';
+import { sql } from 'drizzle-orm';
 
-import { getSupabase, getSupabaseApi } from '@/lib/supabase/server';
+import { getApiClient, toDbError } from '@/lib/api/rpc';
+import { queryRows, withUserSession } from '@/lib/data';
 import { getSession } from '@/lib/session';
 import { getLocale } from 'next-intl/server';
 import type { Locale } from '@/i18n/routing';
@@ -92,7 +94,7 @@ export async function saveProduct(
   form: FormData,
 ): Promise<ActionResult> {
   const locale = (await getLocale()) as Locale;
-  const supabase = await getSupabaseApi();
+  const api = await getApiClient();
   const errors: FieldError[] = [];
 
   const sku = requiredString(form.get('sku'));
@@ -210,13 +212,13 @@ export async function saveProduct(
     };
 
     const { error } = id
-      ? await supabase.rpc('update_product', {
+      ? await api.rpc('update_product', {
           p_id: id,
           ...common,
           p_is_active: row.is_active,
           p_sell_price_minor: sellPrice,
         })
-      : await supabase.rpc('create_product', common);
+      : await api.rpc('create_product', common);
 
   if (error) {
     // 23505 is a unique violation. On `sku` it is the single most likely thing a
@@ -259,7 +261,6 @@ export async function addDosageForm(input: unknown): Promise<{
   }
 
   const locale = (await getLocale()) as Locale;
-  const supabase = await getSupabase();
   const session = await getSession();
   if (!session) return { ok: false, message: 'Not signed in' };
 
@@ -272,24 +273,28 @@ export async function addDosageForm(input: unknown): Promise<{
     .slice(0, 22);
   const code = (slug || 'FORM').padEnd(2, '1');
 
-  const { data, error } = await supabase
-    .from('dosage_forms')
-    .insert({ tenant_id: session.tenantId, code, name_en: nameEn, name_ar: nameAr })
-    .select('id, name_en, name_ar')
-    .single();
+  try {
+    const [row] = await withUserSession((tx) =>
+      queryRows<{ id: string; name_en: string; name_ar: string }>(
+        tx,
+        sql`insert into dosage_forms (tenant_id, code, name_en, name_ar)
+            values (${session.tenantId}, ${code}, ${nameEn}, ${nameAr})
+            returning id, name_en, name_ar`,
+      ),
+    );
 
-  if (error) {
+    revalidatePath(`/${locale}/admin/inventory/products`);
+    return { ok: true, form: { id: row.id, nameEn: row.name_en, nameAr: row.name_ar } };
+  } catch (error) {
+    const dbError = toDbError(error);
     return {
       ok: false,
       message:
-        error.code === '23505'
+        dbError.code === '23505'
           ? 'That form already exists; pick it from the list.'
-          : error.message,
+          : dbError.message,
     };
   }
-
-  revalidatePath(`/${locale}/admin/inventory/products`);
-  return { ok: true, form: { id: data.id, nameEn: data.name_en, nameAr: data.name_ar } };
 }
 
 /* ── storage locations ─────────────────────────────────────────────────────── */
@@ -299,7 +304,7 @@ export async function saveLocation(
   form: FormData,
 ): Promise<ActionResult> {
   const locale = (await getLocale()) as Locale;
-  const supabase = await getSupabaseApi();
+  const api = await getApiClient();
   const errors: FieldError[] = [];
 
   const code = requiredString(form.get('code'));
@@ -336,7 +341,7 @@ export async function saveLocation(
 
   const id = optional(form.get('id'));
   const { error } = id
-    ? await supabase.rpc('update_location', {
+    ? await api.rpc('update_location', {
           p_id: id,
           p_code: row.code,
           p_name_en: row.name_en,
@@ -345,7 +350,7 @@ export async function saveLocation(
           ...(row.temp_min_c === null ? {} : { p_temp_min_c: row.temp_min_c }),
           ...(row.temp_max_c === null ? {} : { p_temp_max_c: row.temp_max_c }),
         })
-      : await supabase.rpc('create_location', {
+      : await api.rpc('create_location', {
           p_code: row.code,
           p_facility_id: row.facility_id,
           p_name_en: row.name_en,

@@ -22,12 +22,12 @@
 // partial box is a whole-box problem, not a floating point one.
 
 import type { Locale } from '@/i18n/routing';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/database.types';
 import type { Minor } from '@/lib/types';
 import type { ExpiryBandFilter } from '@/lib/format';
 import type { ApiResult } from '@/lib/api/result';
 import { ok, toApiError } from '@/lib/api/result';
+import type { ApiClient, ApiFn, ApiResponse } from './rpc';
 
 export type Batch = Database['public']['Tables']['batches']['Row'];
 export type Product = Database['public']['Tables']['products']['Row'];
@@ -62,56 +62,17 @@ export type ProductSearchHit = SearchRow;
 // which is how two of the copies drifted and stopped type-checking.
 
 /**
- * The bit of a Supabase client these wrappers need.
+ * The api functions these wrappers need, bound to the caller's session.
  *
- * `PromiseLike`, not `Promise`: supabase-js's `rpc()` returns a
- * `PostgrestFilterBuilder`, which is a thenable query builder rather than a
- * Promise. Typing this as `Promise` made the interface structurally
- * incompatible with the real client, so every caller had to cast.
+ * `rpc` returns the first row (a single-column row unwrapped) and `rows` the
+ * whole set - see lib/api/rpc.ts. There is no schema() method on purpose: the
+ * function names always resolve against the api schema, so a call site cannot
+ * address the wrong one.
  */
-/**
- * The bit of a Supabase client these wrappers need.
- *
- * There is deliberately no `schema()` method. On this project the path-based
- * `.schema('api')` is a 404, so a type that offered it would let a call site
- * compile and then fail at runtime; see lib/supabase/api-schema.ts. The client
- * passed in is already addressed to the api schema by its profile headers.
- *
- * `PromiseLike`, not `Promise`: supabase-js's `rpc()` returns a
- * PostgrestFilterBuilder, which is a thenable query builder rather than a
- * Promise, and typing this as `Promise` made the interface structurally
- * incompatible with the real client.
- */
-/**
- * The api-schema client, concretely.
- *
- * ── why the concrete type and not an interface ─────────────────────────────────
- * This was `interface Client { rpc(fn: string, ...) }`, and a structural interface
- * cannot tell the two clients apart: the public client satisfies it just as well as
- * the api one, because both have an `rpc`. That is exactly the bug -- a stocktake
- * line compiled against this interface and was handed the public client, and
- * answered 42501 for every line of every count sheet.
- *
- * Naming the real type makes the mistake a compile error: `getSupabase()` returns
- * `SupabaseClient<Database, 'public'>` and does not satisfy this, while
- * `getSupabaseApi()` does. The second generic is the schema, and that is the only
- * reason the two are distinguishable at all.
- *
- * `PromiseLike` on rpc's return, not `Promise`: supabase-js hands back a
- * PostgrestFilterBuilder, a thenable query builder rather than a Promise, and typing
- * it as Promise made the real client structurally incompatible.
- */
-type Client = SupabaseClient<Database, 'api'>;
+type Client = ApiClient;
 
-/** The names of the api functions, taken from the generated types. */
-type ApiFn = keyof Database['api']['Functions'] & string;
-
-/** The shape PostgREST hands back, before the helpers below narrow it. */
-type Raw = {
-  data: unknown;
-  error: { message: string; code?: string; details?: string | null } | null;
-};
-
+/** The shape an rpc call hands back, before the helpers below narrow it. */
+type Raw = ApiResponse<unknown>;
 /** A function returning a scalar, where 0 is a legitimate value. */
 async function callScalar(
   supabase: Client,
@@ -120,7 +81,7 @@ async function callScalar(
   args: Record<string, unknown>,
   missingMessage: string,
 ): Promise<ApiResult<number>> {
-  const { data, error } = (await supabase.rpc(fn, args)) as Raw;
+  const { data, error } = await supabase.rpc(fn, args as never);
 
   if (error) return toApiError(error, locale);
 
@@ -142,10 +103,7 @@ async function callRow<T>(
   args: Record<string, unknown>,
   missingMessage: string,
 ): Promise<ApiResult<T>> {
-  const { data, error } = (await supabase.rpc(fn, args)) as {
-    data: T | null;
-    error: Raw['error'];
-  };
+  const { data, error } = await supabase.rpc(fn, args as never);
 
   if (error) return toApiError(error, locale);
 
@@ -156,7 +114,7 @@ async function callRow<T>(
     };
   }
 
-  return ok(data);
+  return ok(data as T);
 }
 
 /** A function returning a set of rows. An empty set is a success, not a failure. */
@@ -167,10 +125,7 @@ async function callRows<T>(
   args: Record<string, unknown>,
   missingMessage: string,
 ): Promise<ApiResult<T[]>> {
-  const { data, error } = (await supabase.rpc(fn, args)) as {
-    data: T[] | null;
-    error: Raw['error'];
-  };
+  const { data, error } = await supabase.rows(fn, args as never);
 
   if (error) return toApiError(error, locale);
 
@@ -181,7 +136,7 @@ async function callRows<T>(
     };
   }
 
-  return ok(data);
+  return ok(data as T[]);
 }
 
 const NOT_SAVED = (what: string) => `The ${what} did not complete. Nothing was saved.`;

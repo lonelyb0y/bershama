@@ -1,7 +1,9 @@
 import { setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-import { getSupabase } from '@/lib/supabase/server';
+import { sql } from 'drizzle-orm';
+
+import { queryRows, withUserSession } from '@/lib/data';
 import { StatTile } from '@/components/ui/stat-tile';
 import { Badge } from '@/components/ui/badge';
 import { getSession } from '@/lib/session';
@@ -16,9 +18,6 @@ type ProductRow = Database['public']['Tables']['products']['Row'];
 type TripRow = Database['public']['Tables']['trips']['Row'];
 type StopRow = Database['public']['Tables']['delivery_stops']['Row'];
 
-async function asRows<T>(result: { data: unknown } | null): Promise<T[]> {
-  return (Array.isArray(result?.data) ? result.data : []) as T[];
-}
 
 export default async function DistributorDashboard({
   params,
@@ -33,39 +32,45 @@ export default async function DistributorDashboard({
 
   if (!ROLES_BY_SURFACE.distributor.includes(session.role)) notFound();
 
-  const supabase = await getSupabase();
   const today = new Date();
   const todayIso = today.toISOString().slice(0, 10);
   const horizonIso = new Date(today.getTime() + 90 * 86_400_000).toISOString().slice(0, 10);
 
-  const [products, batches, expiringSoon, balances, trips, stops, auditLog] =
-    await Promise.all([
-      supabase.from('products').select('id, name_en, name_ar').eq('is_active', true),
-      supabase.from('batches').select('id, lot_number, expiry_date, status, product_id, unit_cost_minor').is('deleted_at', null),
-      supabase
-        .from('batches')
-        .select('id, lot_number, expiry_date, status, product_id')
-        .is('deleted_at', null)
-        .in('status', ['RELEASED', 'QUARANTINED'])
-        .gte('expiry_date', todayIso)
-        .lte('expiry_date', horizonIso),
-      supabase.from('stock_balances').select('location_id, batch_id, qty_on_hand').gt('qty_on_hand', 0),
-      supabase
-        .from('trips')
-        .select('id, run_date, status, vehicle_id, driver_id, notes')
-        .order('run_date', { ascending: false })
-        .limit(30),
-      supabase.from('delivery_stops').select('trip_id, status'),
-      supabase.from('audit_logs').select('action, entity_type, entity_id, created_at').order('created_at', { ascending: false }).limit(3),
-    ]);
-
-  const productList = await asRows<ProductRow>(products);
-  const batchList = await asRows<BatchRow>(batches);
-  const expiringList = await asRows<BatchRow>(expiringSoon);
-  const balanceList = await asRows<BalanceRow>(balances);
-  const tripList = await asRows<TripRow>(trips);
-  const stopList = await asRows<StopRow>(stops);
-  const auditList = await asRows<{ action: string; entity_type: string; entity_id: string; created_at: string }>(auditLog);
+  const [productList, batchList, expiringList, balanceList, tripList, stopList, auditList] =
+    await withUserSession((tx) =>
+      Promise.all([
+        queryRows<ProductRow>(tx, sql`select id, name_en, name_ar from products where is_active`),
+        queryRows<BatchRow>(
+          tx,
+          sql`select id, lot_number, expiry_date, status, product_id, unit_cost_minor
+              from batches where deleted_at is null`,
+        ),
+        queryRows<BatchRow>(
+          tx,
+          sql`select id, lot_number, expiry_date, status, product_id
+              from batches
+              where deleted_at is null
+                and status in ('RELEASED', 'QUARANTINED')
+                and expiry_date >= ${todayIso}
+                and expiry_date <= ${horizonIso}`,
+        ),
+        queryRows<BalanceRow>(
+          tx,
+          sql`select location_id, batch_id, qty_on_hand from stock_balances where qty_on_hand > 0`,
+        ),
+        queryRows<TripRow>(
+          tx,
+          sql`select id, run_date, status, vehicle_id, driver_id, notes
+              from trips order by run_date desc limit 30`,
+        ),
+        queryRows<StopRow>(tx, sql`select trip_id, status from delivery_stops`),
+        queryRows<{ action: string; entity_type: string; entity_id: string; created_at: string }>(
+          tx,
+          sql`select action, entity_type, entity_id, occurred_at as created_at
+              from audit_logs order by occurred_at desc limit 3`,
+        ),
+      ]),
+    );
 
   const stopsByTrip = new Map<string, { delivered: number; total: number }>();
   for (const stop of stopList) {

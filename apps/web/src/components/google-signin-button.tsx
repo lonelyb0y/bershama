@@ -3,14 +3,14 @@
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 
-import { getSupabaseBrowserClient } from '@/lib/supabase/client';
+import { authClient } from '@/lib/auth-client';
 
 /**
  * "Continue with Google".
  *
- * The callback URL is passed through `signInWithOAuth` so it comes back to this app's
- * `/auth/callback` route with a `next` of where the user was heading, and the
- * locale segment has to survive the round trip.
+ * The callback URL is passed through `signIn.social` so Better Auth comes back
+ * to this app's `/auth/callback` route with a `next` of where the user was
+ * heading, and the locale segment survives the round trip.
  */
 export function GoogleSignInButton({
   label,
@@ -31,27 +31,16 @@ export function GoogleSignInButton({
     setBusy(true);
     setFailed(false);
     try {
-      const supabase = getSupabaseBrowserClient();
-      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next ?? `/${locale}`)}`;
-
-      const { data, error } = await supabase.auth.signInWithOAuth({
+      const callbackURL = `/auth/callback?next=${encodeURIComponent(next ?? `/${locale}`)}`;
+      // On success the client navigates to Google itself; only an error comes
+      // back here.
+      const { error } = await authClient.signIn.social({
         provider: 'google',
-        options: {
-          redirectTo,
-          queryParams: { access_type: 'offline', prompt: 'consent' },
-          skipBrowserRedirect: true,
-        },
+        callbackURL,
       });
-
-      // With skipBrowserRedirect set, supabase-js returns the provider's URL in
-      // `data.url` instead of navigating. Using that URL is what carries the
-      // PKCE verifier and PKCE state through to the callback -- building an
-      // equivalent URL by hand would lose both and the exchange would fail.
-      if (!error && data?.url) {
-        window.location.href = data.url;
+      if (!error) {
         return;
       }
-
     } catch {
       // Show a retryable, localized message instead of exposing provider details.
     }

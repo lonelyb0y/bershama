@@ -4,8 +4,9 @@ import { redirect } from 'next/navigation';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { TelemetryPanel } from '@/components/auth/telemetry-panel';
 import { SetupForm } from '@/components/setup-form';
+import { auth } from '@/lib/auth';
 import { getSession, homeRouteForRole } from '@/lib/session';
-import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { headers } from 'next/headers';
 import type { Locale } from '@/i18n/routing';
 
 /**
@@ -41,14 +42,13 @@ export default async function SetupPage({
   // Getting this wrong in the naive direction is not a cosmetic bug. Redirecting every
   // null at /login sends the half-made user back to the page they cannot get past, with
   // no explanation -- which is the exact loop this route was built to break. So the
-  // signed-in-but-profileless case is established directly, by asking the auth server who
+  // signed-in-but-profileless case is established directly, by asking Better Auth who
   // they are rather than asking whether they have an organisation.
   const session = await getSession();
   if (session) redirect(`/${locale}${homeRouteForRole(session.role)}`);
 
-  const supabase = await createSupabaseServerClient();
-  const { data: authData } = await supabase.auth.getUser();
-  if (!authData.user) redirect(`/${locale}/login`);
+  const betterSession = await auth.api.getSession({ headers: await headers() });
+  if (!betterSession) redirect(`/${locale}/login`);
 
   const t = await getTranslations('setup');
   const tAuth = await getTranslations('auth');
@@ -65,7 +65,7 @@ export default async function SetupPage({
       <p className="mt-1 text-sm text-[var(--text-muted)]">{tAuth('createAccountAccessBody')}</p>
 
       <div className="mt-5">
-        <SetupForm locale={locale} />
+        <SetupForm locale={locale} initialFullName={betterSession.user.name} />
       </div>
     </AuthShell>
   );
