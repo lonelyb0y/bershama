@@ -52,5 +52,5 @@ export const auth = betterAuth({
     ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
   ],
   // nextCookies must stay last: it rewrites Set-Cookie headers for server actions.
-  plugins: [dash({ apiKey: process.env.BETTER_AUTH_API_KEY }), twoFactor(), nextCookies()],
+  plugins: [dash({ apiKey: process.env.BETTER_AUTH_API_KEY }), twoFactor({ allowPasswordless: true }), nextCookies()],
 });

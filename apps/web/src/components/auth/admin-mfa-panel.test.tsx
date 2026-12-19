@@ -11,6 +11,7 @@ import { AdminMfaPanel } from './admin-mfa-panel';
 vi.mock('@/lib/auth-client', () => ({
   authClient: {
     getSession: vi.fn(),
+    listAccounts: vi.fn(),
     twoFactor: { enable: vi.fn(), verifyTotp: vi.fn(), disable: vi.fn() },
   },
 }));
@@ -19,6 +20,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }));
 
 const client = authClient as unknown as {
   getSession: ReturnType<typeof vi.fn>;
+  listAccounts: ReturnType<typeof vi.fn>;
   twoFactor: {
     enable: ReturnType<typeof vi.fn>;
     verifyTotp: ReturnType<typeof vi.fn>;
@@ -34,6 +36,7 @@ const signedIn = (twoFactorEnabled = false) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   client.getSession.mockResolvedValue(signedIn());
+  client.listAccounts.mockResolvedValue({ data: [{ providerId: 'credential' }], error: null });
   client.twoFactor.enable.mockResolvedValue({
     data: {
       method: 'totp',
@@ -82,6 +85,15 @@ it('requires the password before enrolling', async () => {
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Set up authenticator' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Enter your password.');
   expect(client.twoFactor.enable).not.toHaveBeenCalled();
+});
+
+it('enrolls a Google-only account without asking for a password', async () => {
+  client.listAccounts.mockResolvedValue({ data: [{ providerId: 'google' }], error: null });
+  show();
+  const setup = await screen.findByRole('button', { name: 'Set up authenticator' });
+  expect(screen.queryByLabelText('Password')).toBeNull();
+  await userEvent.setup().click(setup);
+  expect(client.twoFactor.enable).toHaveBeenCalledWith({});
 });
 
 it('validates six ASCII digits, associates the error, and focuses the code field', async () => {
