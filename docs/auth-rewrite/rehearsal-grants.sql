@@ -11,3 +11,9 @@
 grant usage on schema public to authenticated, service_role;
 grant all on all tables in schema public to authenticated, service_role;
 grant all on all sequences in schema public to authenticated, service_role;
+
+-- The app calls domain functions (api.*) and RLS helpers (private.*) as the
+-- authenticated role. Without USAGE on the schemas every call fails 42501.
+grant usage on schema api, private to authenticated, service_role;
+grant execute on all functions in schema api to authenticated, service_role;
+grant execute on all functions in schema private to authenticated, service_role;

@@ -48,7 +48,7 @@ Tenant isolation · ledger↔balance consistency · FEFO skips quarantine/in-tra
 **5 - Storage → R2.** `lib/r2.ts` (presign put/get, delete). Replace proof upload/download and product images. One-off copy script for existing objects (Supabase read-only service key).
 *Accept:* a proof uploads, is readable only by the right tenant/role, and downloads after reload.
 
-**6 - Cutover.** Freeze writes → final dump → restore to the Neon production branch → import users created since rehearsal → switch Vercel env → deploy → smoke → re-open writes. Rollback: keep Supabase untouched and the previous Vercel deployment; revert env and redeploy.
+**6 - Cutover.** Runbook: `docs/auth-rewrite/cutover-runbook.md` (prepared and rehearsed 2026-12-19; owner go-ahead pending). Freeze writes → final dump → restore to the Neon production branch → import users created since rehearsal → switch Vercel env → deploy → smoke → re-open writes. Rollback: keep Supabase untouched and the previous Vercel deployment; revert env and redeploy.
 *Accept:* all seven roles sign in; one allowed and one denied write per role; stock reconciliation unchanged.
 
 **7 - Decommission.** Remove Supabase packages/env/code/tests and the old staging CI job; CI = local PG (`verify-db`) + Playwright against a local Better Auth app; archive the final dump and old deployment URL; keep Supabase read-only 90 days.
