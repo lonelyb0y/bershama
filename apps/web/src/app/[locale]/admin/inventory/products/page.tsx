@@ -8,6 +8,7 @@ import { getSession } from '@/lib/session';
 import { ROLES_BY_SURFACE } from '@/lib/roles';
 import { ProductForm } from '@/components/inventory/product-form';
 import { LocationForm } from '@/components/inventory/location-form';
+import { ProductSearch } from '@/components/inventory/product-search';
 import { Link } from '@/i18n/routing';
 import type { Locale } from '@/i18n/routing';
 import type { Database } from '@/lib/database.types';
@@ -130,30 +131,11 @@ export default async function ProductsPage({
 
           {/* ── Action Cluster ── */}
           <div className="flex items-center gap-2">
-            <form action="" className="relative w-full sm:w-80 flex-shrink-0">
-              <span
-                aria-hidden="true"
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-[var(--text-muted)]"
-              >
-                <span className="w-5 h-5" />
-              </span>
-              <input
-                type="search"
-                name="q"
-                defaultValue={query}
-                placeholder={t('searchPlaceholder')}
-                aria-label={t('searchPlaceholder')}
-                className="w-full h-11 pl-9 pr-8 bg-[var(--surface-2)] border border-[var(--border)] rounded-xl font-mono text-[11px] text-[var(--text)] placeholder:[var(--text-muted)]/50 focus:border-[var(--primary)] focus:ring-0 focus:outline-none transition-colors"
-              />
-              {query !== '' ? (
-                <Link
-                  href="/admin/inventory/products"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 px-2 py-0.5 text-[11px] font-mono rounded bg-[var(--surface-2)] border border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
-                >
-                  {t('clear')}
-                </Link>
-              ) : null}
-            </form>
+            <ProductSearch
+              initialQuery={query}
+              placeholder={t('searchPlaceholder')}
+              clearLabel={t('clear')}
+            />
             <Link
               href="/admin/inventory/products?edit=new"
               className="h-11 px-5 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-mono text-[11px] font-semibold flex items-center gap-2 hover:bg-[color:var(--primary)]/90 transition-colors active:scale-[0.98] whitespace-nowrap"
@@ -203,6 +185,8 @@ export default async function ProductsPage({
                   return (
                     <tr
                       key={p.id}
+                      data-filter-row
+                      data-filter-text={`${displayName(p)} ${p.generic_name_en ?? p.generic_name_ar ?? ''} ${p.sku}`.toLowerCase()}
                       className="group hover:bg-[var(--surface-2)]/50 transition-colors duration-100"
                     >
                       <td className="px-3 py-3">
@@ -264,13 +248,11 @@ export default async function ProductsPage({
                     </tr>
                   );
                 })}
-                {products.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="px-3 py-6 text-center text-[var(--text-muted)]">
-                      {t('empty')}
-                    </td>
-                  </tr>
-                )}
+                <tr data-filter-empty hidden={products.length > 0}>
+                  <td colSpan={7} className="px-3 py-6 text-center text-[var(--text-muted)]">
+                    {t('empty')}
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
