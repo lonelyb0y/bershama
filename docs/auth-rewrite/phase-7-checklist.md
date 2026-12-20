@@ -23,9 +23,18 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
         production `dpl_8h7BX44bsue7GAtVWddnj7ibufbK`
 - [x] `worker/` no longer consumes Supabase REST: it connects to
       `DATABASE_URL` with `pg` and calls `api.run_alert_scan_for_tenant()` /
-      `api.snapshot_stock()` directly. Verified on the rehearsal branch
-      (`snapshot_stock` writes; the alert scan there has no demo-tenant
-      profiles to impersonate).
+      `api.snapshot_stock()` directly.
+- [x] Alert scan is multi-tenant (migration
+      `0002_multi_tenant_alert_scan.sql`): `api.run_alert_scan_for_tenant()`
+      iterates every tenant with an active manager instead of hard-coding demo
+      tenant `1111...0001`, so production no longer depends on a demo account.
+      `alert_scan_tenants.test.sql` proves two tenants each get their alerts and
+      that nothing crosses tenants.
+- [x] Vercel Cron is the only scheduler. `/api/cron/nightly` run locally on
+      2026-12-20 against a throwaway Postgres: 401 without a bearer and with a
+      wrong one; with the bearer both `alert-scan` and `stock-snapshot` returned
+      200. `worker/render.yaml` is deleted; `worker/` stays as the reference
+      implementation.
 
 ## Remaining
 
@@ -51,19 +60,5 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
       `HOSTED_*`).
 - [ ] Keep the Supabase project read-only for 90 days (frozen 2026-12-19, so not
       before 2027-03-19), then delete it.
-- [ ] Deploy the `worker/` cutover: set `DATABASE_URL` in the Render dashboard,
-      redeploy, and drop `SUPABASE_URL` / `SUPABASE_SECRET_KEY` there (owner; the
-      code is already ported).
-- [ ] Finish the Vercel Cron cutover into Neon. `CRON_SECRET` is set in Vercel
-      for production and preview, and `/api/cron/nightly` is scheduled in
-      `apps/web/vercel.json`. Local run 2026-12-20 against the rehearsal branch:
-      401 without a bearer and with a wrong one; with the bearer,
-      `stock-snapshot` returned 200 rows but `alert-scan` failed with
-      `42501 no tenant for the current session`. Cause:
-      `api.run_alert_scan_for_tenant()` hard-codes demo tenant
-      `11111111-0000-4000-8000-000000000001`, which has no active profile in the
-      Neon DB - it is absent from the rehearsal branch and from production
-      (tenants there are `verify-hub-co`, `ci-fixture`, `mangodoor`). The same
-      failure would happen on Vercel, so `worker/render.yaml` stays until the
-      tenant is seeded (or the function is made multi-tenant), then disable the
-      Render service in its dashboard (no Render API key is available here).
+- [ ] Disable the old Render cron service in its dashboard (owner; no Render
+      API key is available here). `worker/render.yaml` is already deleted.

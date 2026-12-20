@@ -41,8 +41,8 @@ function required(name, value) {
 /**
  * Raise the low-stock / near-expiry / expired / overstock alerts.
  *
- * Delegates to api.run_alert_scan_for_tenant(), which resolves the tenant from a
- * constant in its own body. It is idempotent per (type, entity) while an alert
+ * Delegates to api.run_alert_scan_for_tenant(), which scans every tenant that
+ * has an active manager. It is idempotent per (type, entity) while an alert
  * is open, so a re-run bumps `occurrences` instead of creating duplicates.
  */
 async function runAlertScan(client) {
@@ -123,7 +123,7 @@ async function main() {
   }
 
   console.log(`[worker] finished; ${jobs.length - failed} ok, ${failed} failed`);
-  // Non-zero so Render records the run as failed and the failure is visible.
+  // Non-zero so the scheduler records the run as failed and the failure is visible.
   process.exit(failed > 0 ? 1 : 0);
 }
 
