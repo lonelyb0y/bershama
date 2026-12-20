@@ -21,6 +21,11 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
       - old URL `https://getbershama.vercel.app`; rollback deployment
         `dpl_8kQjEZbnageMBNTwJosqzU9ebpEW` (main @ `c5dda46`), post-cutover
         production `dpl_8h7BX44bsue7GAtVWddnj7ibufbK`
+- [x] `worker/` no longer consumes Supabase REST: it connects to
+      `DATABASE_URL` with `pg` and calls `api.run_alert_scan_for_tenant()` /
+      `api.snapshot_stock()` directly. Verified on the rehearsal branch
+      (`snapshot_stock` writes; the alert scan there has no demo-tenant
+      profiles to impersonate).
 
 ## Remaining
 
@@ -43,6 +48,6 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
       `HOSTED_*`).
 - [ ] Keep the Supabase project read-only for 90 days (frozen 2026-12-19, so not
       before 2027-03-19), then delete it.
-- [ ] `worker/` still consumes Supabase REST - it needs its own cutover (point it
-      at `DATABASE_URL` and update the Render env vars) before the Supabase
-      project can go.
+- [ ] Deploy the `worker/` cutover: set `DATABASE_URL` in the Render dashboard,
+      redeploy, and drop `SUPABASE_URL` / `SUPABASE_SECRET_KEY` there (owner; the
+      code is already ported).

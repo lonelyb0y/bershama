@@ -3,28 +3,61 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-test('scan-alerts runs only the alert job', () => {
-  const mock = `
-    globalThis.fetch = async (url) => {
-      if (url !== 'https://worker-fixture.invalid/rest/v1/rpc/run_alert_scan_for_tenant') {
-        throw new Error('Unexpected job: ' + url);
-      }
-      return new Response('[{"raised":2,"skipped":0}]');
-    };
-  `;
-  const result = spawnSync('npm', ['run', 'scan-alerts'], {
-    cwd: fileURLToPath(new URL('.', import.meta.url)),
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(mock)}`,
-      SUPABASE_URL: 'https://worker-fixture.invalid',
-      SUPABASE_SECRET_KEY: 'fixture',
+import { jobsFor, runJobs } from './src/index.mjs';
+
+const WORKER_DIR = fileURLToPath(new URL('.', import.meta.url));
+
+test('--only selects one job', () => {
+  assert.deepEqual(
+    jobsFor('alert-scan').map((j) => j.name),
+    ['alert-scan'],
+  );
+  assert.equal(jobsFor(undefined).length, 2);
+  assert.equal(jobsFor('nope').length, 0);
+});
+
+test('runs each job against its database function and reports the rows', async () => {
+  const queries = [];
+  const client = {
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes('run_alert_scan_for_tenant')) return { rows: [{ raised: 2, skipped: 0 }] };
+      return { rows: [{ snapshot_on: '2026-12-20', products_written: 7 }] };
     },
+  };
+
+  const failed = await runJobs(client, jobsFor(undefined));
+
+  assert.equal(failed, 0);
+  assert.deepEqual(queries, [
+    'select * from api.run_alert_scan_for_tenant()',
+    'select * from api.snapshot_stock()',
+  ]);
+});
+
+test('one failing job does not stop the next', async () => {
+  const ran = [];
+  const client = {
+    async query(sql) {
+      ran.push(sql);
+      if (sql.includes('run_alert_scan_for_tenant')) throw new Error('boom');
+      return { rows: [{}] };
+    },
+  };
+
+  const failed = await runJobs(client, jobsFor(undefined));
+
+  assert.equal(failed, 1);
+  assert.equal(ran.length, 2);
+});
+
+test('exits with EX_CONFIG when DATABASE_URL is missing', () => {
+  const result = spawnSync(process.execPath, ['src/index.mjs'], {
+    cwd: WORKER_DIR,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
     encoding: 'utf8',
     timeout: 10_000,
   });
-  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  assert.match(result.stdout, /1 job\(s\)/);
-  assert.match(result.stdout, /alert-scan ok.*"raised":2/);
+  assert.equal(result.status, 78, result.error?.message ?? result.stderr);
+  assert.match(result.stderr, /DATABASE_URL is not set/);
 });
