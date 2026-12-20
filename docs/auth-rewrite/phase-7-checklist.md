@@ -11,19 +11,26 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
       `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `NEXT_PUBLIC_SITE_URL`) instead of
       Supabase ones.
 - [x] Unit suite green after the removal (412 passed / 7 skipped).
+- [x] CI browser job replaced: `ci.yml` `e2e` now creates an ephemeral Neon
+      branch of `dev` and runs Playwright against it (`scripts/ci-neon.sh`);
+      `ci-fixture.sh`/`ci-fixture.test.sh` are deleted. Design:
+      `docs/auth-rewrite/ci-neon-branches.md`.
+- [x] Final production dump and old deployment URL archived outside the repo:
+      - dump: `$HOME/second-brain/scratch/bershama-cutover/prod-final-20261219-233230.dump`
+        (sha256 `874749e2592a2d19d45bc980d56ae33a68add04bdc46d98035a7396e9285718f`)
+      - old URL `https://getbershama.vercel.app`; rollback deployment
+        `dpl_8kQjEZbnageMBNTwJosqzU9ebpEW` (main @ `c5dda46`), post-cutover
+        production `dpl_8h7BX44bsue7GAtVWddnj7ibufbK`
 
 ## Remaining
 
-- [ ] Replace the staging Supabase e2e CI job (`ci.yml` `e2e` + `scripts/ci-fixture.sh`)
-      with Playwright against a local Better Auth app on a local Postgres.
 - [ ] Remove `advisors.yml` and `hosted-schemas.yml` (Supabase-hosted checks)
       once the rollback window closes.
 - [ ] Remove the transitional Vercel env vars (`NEXT_PUBLIC_SUPABASE_*`,
       `SUPABASE_*`, `POSTGRES_*`) once the rollback window closes; then delete the
       GitHub secrets (`STAGING_*`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF`,
       `HOSTED_*`).
-- [ ] Archive the final production dump (`prod-final-20261219-233230.dump`) and the
-      old deployment URL outside the repo.
-- [ ] Keep the Supabase project read-only for 90 days, then delete it.
+- [ ] Keep the Supabase project read-only for 90 days (frozen 2026-12-19, so not
+      before 2027-03-19), then delete it.
 - [ ] `worker/` still consumes Supabase REST - it needs its own cutover before
       the Supabase project can go.
