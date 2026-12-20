@@ -21,8 +21,6 @@
     "@better-auth/drizzle-adapter": "^1.7.30",
     "@better-auth/infra": "^0.4.36",
     "@number-flow/react": "^0.6.2",
-    "@supabase/ssr": "0.12.7",
-    "@supabase/supabase-js": "2.117.2",
     "@tanstack/react-table": "9.2.4",
     "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.0.0",
