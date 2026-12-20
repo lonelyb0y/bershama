@@ -17,7 +17,5 @@ services:
     startCommand: node src/index.mjs
     rootDir: worker
     envVars:
-      - key: SUPABASE_URL
-        sync: false              # set in the Render dashboard
-      - key: SUPABASE_SECRET_KEY
+      - key: DATABASE_URL
         sync: false              # set in the Render dashboard
