@@ -16,6 +16,7 @@ import { twoFactor } from 'better-auth/plugins';
 
 import { account, session, twoFactor as twoFactorTable, user, verification } from './auth-schema';
 import { db } from './db';
+import { sendPasswordResetEmail, sendVerificationEmail } from './email';
 
 export const auth = betterAuth({
   appName: 'Bershama',
@@ -33,6 +34,15 @@ export const auth = betterAuth({
     password: {
       hash: (password) => bcrypt.hash(password, 12),
       verify: ({ hash, password }) => bcrypt.compare(password, hash),
+    },
+    // Sent by the reset endpoint; the sender never throws into the flow.
+    sendResetPassword: async ({ user: account, url }) => {
+      await sendPasswordResetEmail({ user: account, url });
+    },
+  },
+  emailVerification: {
+    sendVerificationEmail: async ({ user: account, url }) => {
+      await sendVerificationEmail({ user: account, url });
     },
   },
   // UUIDs so Better Auth users can share keys with imported GoTrue users and profiles.

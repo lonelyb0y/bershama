@@ -24,6 +24,17 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
 
 ## Remaining
 
+- [ ] Preview deployments on `dev` build (owner sets the Vercel env; the project
+      currently has them for `production` only). The build fails collecting
+      `/api/demo/rearm` with `Missing environment variable DATABASE_URL`.
+      Missing for the `preview` target:
+      - the build needs `DATABASE_URL` (point it at the `rehearsal`/`dev` Neon
+        branch, never production)
+      - runtime also needs `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the preview
+        origin), `NEXT_PUBLIC_SITE_URL`
+      - needed for a fully working preview: `RECAPTCHA_SECRET_KEY`,
+        `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`
+      - absent from Vercel entirely (production too): `R2_*`
 - [ ] Remove `advisors.yml` and `hosted-schemas.yml` (Supabase-hosted checks)
       once the rollback window closes.
 - [ ] Remove the transitional Vercel env vars (`NEXT_PUBLIC_SUPABASE_*`,
@@ -32,5 +43,6 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
       `HOSTED_*`).
 - [ ] Keep the Supabase project read-only for 90 days (frozen 2026-12-19, so not
       before 2027-03-19), then delete it.
-- [ ] `worker/` still consumes Supabase REST - it needs its own cutover before
-      the Supabase project can go.
+- [ ] `worker/` still consumes Supabase REST - it needs its own cutover (point it
+      at `DATABASE_URL` and update the Render env vars) before the Supabase
+      project can go.
