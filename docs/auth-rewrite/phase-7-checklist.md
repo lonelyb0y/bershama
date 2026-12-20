@@ -35,6 +35,14 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
       wrong one; with the bearer both `alert-scan` and `stock-snapshot` returned
       200. `worker/render.yaml` is deleted; `worker/` stays as the reference
       implementation.
+- [x] Production cron cutover (2026-12-20): `0002_multi_tenant_alert_scan.sql`
+      validated on a throwaway branch of `production` (12/12 pgTAP assertions)
+      and applied to the Neon `production` branch - `api.run_alert_scan_for_tenant()`
+      exists and is executable by `service_role` only. `CRON_SECRET` is set in
+      Vercel production; `/api/cron/nightly` returns 401 without a bearer and
+      200 for both jobs with one on `getbershama.vercel.app` and `bershama.org`,
+      on deployment `dpl_BQd41En8ajRJYHRu4hTNBWgn6Ngf` (`main` @ `f638e73`,
+      READY). PR #107 (dev -> main) merged.
 
 ## Remaining
 
