@@ -66,9 +66,10 @@ jobs:
       # database, and the build must never be able to.
       - name: Build
         env:
-          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_build_placeholder
-          SUPABASE_SECRET_KEY: sb_secret_build_placeholder
+          DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+          BETTER_AUTH_SECRET: build-placeholder-not-a-secret-000000000000
+          BETTER_AUTH_URL: http://127.0.0.1:3000
+          NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
         run: pnpm --filter @bershama/web build
 
       # Runs last because it is the most expensive scan. A leaked key in a pull
