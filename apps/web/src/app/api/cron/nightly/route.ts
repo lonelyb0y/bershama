@@ -15,7 +15,8 @@ import { db } from '@/lib/db';
  * (Cloudflare Workers are reserved for a future AI integration). The jobs stay
  * in the database, where pgTAP tests them; this route is only the caller, the
  * same shape as worker/src/index.mjs. worker/ is kept as the reference
- * implementation and render.yaml stays until this path has run in production.
+ * implementation; its render.yaml is gone and Vercel Cron is the only
+ * scheduler.
  *
  * AUTH
  * ----
