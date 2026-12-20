@@ -54,3 +54,16 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
 - [ ] Deploy the `worker/` cutover: set `DATABASE_URL` in the Render dashboard,
       redeploy, and drop `SUPABASE_URL` / `SUPABASE_SECRET_KEY` there (owner; the
       code is already ported).
+- [ ] Finish the Vercel Cron cutover into Neon. `CRON_SECRET` is set in Vercel
+      for production and preview, and `/api/cron/nightly` is scheduled in
+      `apps/web/vercel.json`. Local run 2026-12-20 against the rehearsal branch:
+      401 without a bearer and with a wrong one; with the bearer,
+      `stock-snapshot` returned 200 rows but `alert-scan` failed with
+      `42501 no tenant for the current session`. Cause:
+      `api.run_alert_scan_for_tenant()` hard-codes demo tenant
+      `11111111-0000-4000-8000-000000000001`, which has no active profile in the
+      Neon DB - it is absent from the rehearsal branch and from production
+      (tenants there are `verify-hub-co`, `ci-fixture`, `mangodoor`). The same
+      failure would happen on Vercel, so `worker/render.yaml` stays until the
+      tenant is seeded (or the function is made multi-tenant), then disable the
+      Render service in its dashboard (no Render API key is available here).
