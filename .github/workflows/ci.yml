@@ -1,6 +1,6 @@
 name: CI
 
-# Independent checks, a staging browser job, and a required gate.
+# Independent checks, a browser job on an ephemeral Neon branch, and a required gate.
 #
 #   web        lint, typecheck, unit tests, production build
 #   database   migrations applied and the pgTAP suites run
@@ -17,7 +17,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Never cancel an active run: its browser fixture must reach cleanup.
+# Never cancel an active run: its ephemeral browser branch must reach cleanup.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -34,12 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Fixture script safety (isolated, no network)
+      - name: CI script safety (isolated, no network)
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
-          bash -n scripts/ci-fixture.sh scripts/ci-fixture.test.sh
-          bash scripts/ci-fixture.test.sh
+          bash -n scripts/ci-neon.sh scripts/ci-neon.test.sh
+          bash scripts/ci-neon.test.sh
 
       - uses: pnpm/action-setup@v5
 
@@ -114,24 +114,37 @@ jobs:
   # whole suite was green, because the only test that exercised that path was a
   # Playwright spec and Playwright did not run in CI.
   #
-  # Run this checkout on loopback, explicitly bound to the approved staging database.
-  # A deployment URL cannot prove its database binding. Playwright receives an external
-  # base URL so it never owns server teardown (which previously hung the job).
+  # Run this checkout on loopback against an ephemeral Neon branch: a copy-on-write
+  # clone of `dev`, never production or staging. The branch is created for this run
+  # and deleted in `always()`, together with the app process. Design:
+  # docs/auth-rewrite/ci-neon-branches.md. Playwright receives an external base URL
+  # so it never owns server teardown (which previously hung the job).
   #
   # Required repository secrets:
-  #   STAGING_SUPABASE_URL         exactly https://hhtxotmbtviwapraesuc.supabase.co
-  #   STAGING_SUPABASE_PUBLISHABLE_KEY  publishable key for that staging project
-  #   STAGING_SUPABASE_SERVICE_ROLE_KEY  service role for that staging project only
+  #   NEON_API_KEY        Neon API key for the project
+  #   NEON_PROJECT_ID     the Bershama Neon project id
   e2e:
-    name: Browser (end-to-end)
+    name: Browser (end-to-end, Neon branch)
     runs-on: ubuntu-latest
     timeout-minutes: 35
     needs: [web]
     env:
       E2E_BASE_URL: http://127.0.0.1:3000
-    # The tenant/emails are fixed, so every branch shares this lock through cleanup.
+      BETTER_AUTH_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
+      E2E_ADMIN_EMAIL: ci-admin@bershama.test
+      E2E_ADMIN_NAME: CI Admin
+      E2E_PHARMACY_EMAIL: ci-pharmacy@bershama.test
+      E2E_DRIVER_EMAIL: ci-driver@bershama.test
+      # The smoke set uploads nothing, but the app imports the R2 layer at boot.
+      R2_ACCOUNT_ID: ci-not-a-real-account
+      R2_ACCESS_KEY_ID: ci-not-a-real-key
+      R2_SECRET_ACCESS_KEY: ci-not-a-real-secret
+      R2_BUCKET: bershama-ci
+    # One ephemeral branch at a time: the free plan caps branches, and a run that
+    # cannot clean up must not race the next one.
     concurrency:
-      group: staging-browser-fixture
+      group: neon-browser-ephemeral
       cancel-in-progress: false
 
     steps:
@@ -147,61 +160,63 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # psql for the schema check and the fixture.
+      - name: Set up PostgreSQL
+        uses: ./.github/actions/setup-postgres
+
       - name: Install Chromium
         run: pnpm --filter @bershama/web exec playwright install --with-deps chromium
 
-      # Keep the bounded smoke set; broader mutation/screenshot suites remain explicit
-      # local runs against isolated staging.
-      # ── the fixture ───────────────────────────────────────────────────────────
-      #
-      # Staging only: the script rejects any URL other than the approved project before
-      # networking. Stale accounts are removed first; no old password is reused.
-      - name: Generate the per-run fixture password
-        run: |
-          password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "::add-mask::$password"
-          printf 'FIXTURE_PASSWORD=%s\nE2E_PASSWORD=%s\n' "$password" "$password" >> "$GITHUB_ENV"
-
-      - name: Start the staging app
-        env:
-          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
-          STAGING_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.STAGING_SUPABASE_PUBLISHABLE_KEY }}
-          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+      - name: Generate per-run credentials
         run: |
           set -euo pipefail
-          ./scripts/ci-fixture.sh check
-          export NEXT_PUBLIC_SUPABASE_URL="$STAGING_SUPABASE_URL"
-          export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$STAGING_SUPABASE_PUBLISHABLE_KEY"
+          password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          auth_secret="$(openssl rand -base64 32)"
+          echo "::add-mask::$password"
+          echo "::add-mask::$auth_secret"
+          printf 'E2E_PASSWORD=%s\nBETTER_AUTH_SECRET=%s\n' "$password" "$auth_secret" >> "$GITHUB_ENV"
+
+      # The script refuses production/staging and the default branch, and exports
+      # only masked connection strings. It fails loudly if the branch or the API
+      # is unreachable -- there is no local fallback.
+      - name: Create the ephemeral Neon branch
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+        run: ./scripts/ci-neon.sh create
+
+      - name: Prepare the branch database
+        run: |
+          set -euo pipefail
+          if [ "$(psql "$DIRECT_URL" -tAc "select to_regclass('public.profiles') is not null")" != t ]; then
+            echo '::warning::The parent branch has no schema; applying the baseline.'
+            psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/0001_baseline.sql
+          fi
+          node apps/web/scripts/ci-seed-fixture.mjs seed
+
+      - name: Start the app
+        run: |
+          set -euo pipefail
           setsid pnpm --filter @bershama/web dev --hostname 127.0.0.1 \
             > "$RUNNER_TEMP/e2e-server.log" 2>&1 < /dev/null &
           pid=$!
           printf '%s\n' "$pid" > "$RUNNER_TEMP/e2e-server.pid"
           for attempt in $(seq 1 60); do
             if ! kill -0 "$pid" 2>/dev/null; then
-              echo "::error::The staging app exited before readiness."
+              echo "::error::The app exited before readiness."
               exit 1
             fi
             if curl --noproxy '*' --max-time 5 -fsS -o /dev/null "$E2E_BASE_URL/en/login" 2>/dev/null; then
-              echo "Staging app ready on loopback."
+              echo "App ready on loopback."
               exit 0
             fi
             sleep 2
           done
-          echo "::error::The staging app did not become ready."
+          echo "::error::The app did not become ready."
           exit 1
-
-      - name: Seed the browser fixture
-        env:
-          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
-          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
-        run: ./scripts/ci-fixture.sh seed
 
       - name: Run the smoke suite
         env:
-          E2E_ADMIN_EMAIL: ci-admin@bershama.test
-          E2E_ADMIN_NAME: CI Admin
-          E2E_PHARMACY_EMAIL: ci-pharmacy@bershama.test
-          E2E_DRIVER_EMAIL: ci-driver@bershama.test
           CI: true
         run: |
           set -euo pipefail
@@ -223,13 +238,13 @@ jobs:
               --trace off --reporter line > "$RUNNER_TEMP/e2e-smoke.log" 2>&1 || status=$?
           # Raw test errors can contain session data; publish only a fixed summary.
           if [ "$status" -ne 0 ]; then
-            echo "::error::Staging smoke suite failed (exit $status). Raw diagnostics withheld."
+            echo "::error::Browser smoke suite failed (exit $status). Raw diagnostics withheld."
           else
-            echo "Staging smoke suite passed."
+            echo "Browser smoke suite passed."
           fi
           exit "$status"
 
-      - name: Stop the staging app
+      - name: Stop the app
         if: always()
         run: |
           set -euo pipefail
@@ -246,17 +261,19 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/e2e-server.pid" "$RUNNER_TEMP/e2e-server.log" "$RUNNER_TEMP/e2e-smoke.log"
 
-      # Always, including after a failure: a red build that left a tenant behind would
-      # make the next one fail for a reason that has nothing to do with its diff.
-      - name: Remove the browser fixture
+      # Always: a leftover branch would eat the free plan's quota and make the next
+      # run fail for a reason that has nothing to do with its diff. The script
+      # refuses anything not named ci-*, and no-ops when create failed.
+      - name: Delete the ephemeral Neon branch
         if: always()
         env:
-          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
-          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
-        run: ./scripts/ci-fixture.sh teardown
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+        run: ./scripts/ci-neon.sh delete
 
       # No trace/report uploads: auth cookies and setup secrets can survive masking
       # inside binary artifacts. Only the sanitized console summary is published.
+
 
   database:
     name: Database (migrations + RLS suites)
