@@ -49,7 +49,8 @@ RESET = "\033[0m"
 # the same line as its name, while search_products spans a dozen lines. A regex
 # written against the shape that happened to be in front of me reported four
 # functions as "no migration creates it" and two typed functions as missing.
-SIG_RE = re.compile(r"create\s+or\s+replace\s+function\s+api\.([a-z_]+)\s*\(", re.I)
+# `or replace` is optional: the baseline dump uses plain `CREATE FUNCTION`.
+SIG_RE = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+api\.([a-z_]+)\s*\(", re.I)
 
 # A parameter is `p_name type`, so this matches the name at the start of a segment.
 PARAM_RE = re.compile(r"^\s*(p_[a-z0-9_]+)\s+", re.I)
