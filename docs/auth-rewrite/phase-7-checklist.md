@@ -39,6 +39,9 @@ Working checklist for phase 7. The authoritative plan is REWRITE-PLAN.md.
         origin), `NEXT_PUBLIC_SITE_URL`
       - needed for a fully working preview: `RECAPTCHA_SECRET_KEY`,
         `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`
+      - `RESEND_API_KEY` / `EMAIL_FROM` are not set in any Vercel environment
+        yet (production included), so verification and reset emails are
+        skipped there until they are
       - absent from Vercel entirely (production too): `R2_*`
 - [ ] Remove `advisors.yml` and `hosted-schemas.yml` (Supabase-hosted checks)
       once the rollback window closes.
