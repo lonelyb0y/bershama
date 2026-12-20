@@ -86,5 +86,7 @@ $$;
 comment on function api.run_alert_scan_for_tenant() is
   'Nightly alert scan for every tenant, for a scheduler that has no user session. Impersonates one active manager per tenant and delegates to api.run_alert_scan(), so the scan itself has a single implementation. Skips tenants without an active manager. Service role only.';
 
-revoke all on function api.run_alert_scan_for_tenant() from public;
+-- `create or replace` keeps the old ACL, and production was restored with broad
+-- EXECUTE grants on api functions, so revoking PUBLIC alone is not enough.
+revoke all on function api.run_alert_scan_for_tenant() from public, anon, authenticated;
 grant execute on function api.run_alert_scan_for_tenant() to service_role;

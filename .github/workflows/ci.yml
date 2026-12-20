@@ -378,8 +378,10 @@ jobs:
           cp /tmp/policy.backup "$POLICY"
 
           # Restoring has to be verified too, or a botched restore turns the
-          # second run into a third false alarm.
-          if ! grep -qF 'using (id = (select auth.uid()));' "$POLICY"; then
+          # second run into a third false alarm. Compare against HEAD rather
+          # than grepping for a literal: the policy text may be rewritten, and
+          # a stale literal would fail after a correct restore.
+          if ! git diff --quiet -- "$POLICY"; then
             echo "::error::the policy was not restored correctly."
             exit 1
           fi
