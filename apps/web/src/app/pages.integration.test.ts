@@ -9,6 +9,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { StatTile } from '@/components/ui/stat-tile';
+import { CountSheet } from '@/components/stocktake/count-sheet';
 
 const state = vi.hoisted(() => ({
   session: null as Record<string, unknown> | null,
@@ -208,5 +209,71 @@ run('every ported page runs its SQL against the real database', () => {
       expectedCounts.expired,
       expectedCounts.quarantined,
     ]);
+
+    // The stocktake sheet is one join now (C10); it must still show exactly the
+    // rows the old three-query composition produced (balances -> batches IN ->
+    // products IN), under the same RLS session.
+    as('TENANT_ADMIN', admin);
+    const tenantLocation = await db.execute<{ id: string }>(
+      sql`select id from public.storage_locations
+          where tenant_id = ${admin.tenant_id} and is_active and kind <> 'IN_TRANSIT'
+          limit 1`,
+    );
+    const stocktakeLocationId = tenantLocation.rows[0]?.id;
+    if (stocktakeLocationId) {
+      const stocktakeTree = await call(
+        () => import('@/app/[locale]/admin/inventory/stocktake/page'),
+        { location: stocktakeLocationId },
+      );
+      const sheet = collectElements(stocktakeTree).find((el) => el.type === CountSheet);
+      const expectedSheetRows = await withSession(
+        { sub: admin.id, role: 'authenticated', aal: 'aal2' },
+        async (tx) => {
+          const balances = await tx.execute<{ batch_id: string; qty_on_hand: unknown }>(
+            sql`select batch_id, qty_on_hand from public.stock_balances
+                where location_id = ${stocktakeLocationId} and qty_on_hand > 0`,
+          );
+          const batchIds = balances.rows.map((b) => b.batch_id);
+          const batchRows = batchIds.length
+            ? (
+                await tx.execute<{
+                  id: string;
+                  lot_number: string;
+                  expiry_date: string;
+                  product_id: string;
+                }>(sql`select id, lot_number, expiry_date, product_id from public.batches
+                       where deleted_at is null
+                         and id in (${sql.join(batchIds.map((id) => sql`${id}`), sql`, `)})`)
+              ).rows
+            : [];
+          const productIds = batchRows.map((b) => b.product_id);
+          const productRows = productIds.length
+            ? (
+                await tx.execute<{ id: string; name_en: string }>(
+                  sql`select id, name_en from public.products
+                      where id in (${sql.join(productIds.map((id) => sql`${id}`), sql`, `)})`,
+                )
+              ).rows
+            : [];
+          const nameById = new Map(productRows.map((p) => [p.id, p.name_en]));
+          return balances.rows.map((balance) => {
+            const batch = batchRows.find((b) => b.id === balance.batch_id);
+            return {
+              batchId: batch?.id ?? balance.batch_id,
+              productId: batch?.product_id ?? balance.batch_id,
+              lotNumber: batch?.lot_number ?? '—',
+              productName: nameById.get(batch?.product_id ?? '') ?? '—',
+              expiryDate: batch?.expiry_date ?? '',
+              qtyOnHand: balance.qty_on_hand,
+            };
+          });
+        },
+      );
+      const shownSheetRows = (sheet?.props.rows ?? []) as typeof expectedSheetRows;
+      // Same rows, same values; neither the old composition nor the join has an
+      // ORDER BY, so compare as a multiset rather than pinning an arbitrary order.
+      const byBatch = (a: { batchId: string }, b: { batchId: string }) => a.batchId.localeCompare(b.batchId);
+      expect([...shownSheetRows].sort(byBatch)).toEqual([...expectedSheetRows].sort(byBatch));
+    }
   }, 120_000);
 });

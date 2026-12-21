@@ -11,8 +11,6 @@ import type { Locale } from '@/i18n/routing';
 import type { Database } from '@/lib/database.types';
 
 type BalanceRow = Database['public']['Tables']['stock_balances']['Row'];
-type BatchRow = Database['public']['Tables']['batches']['Row'];
-type ProductRow = Database['public']['Tables']['products']['Row'];
 type LocationRow = Database['public']['Tables']['storage_locations']['Row'];
 
 export default async function StocktakePage({
@@ -34,15 +32,52 @@ export default async function StocktakePage({
 
   const { location: locationId } = await searchParams;
 
-  const locationRows = await withUserSession((tx) =>
-    queryRows<LocationRow>(
+  const { locationRows, sheetRows } = await withUserSession(async (tx) => {
+    const locationRows = await queryRows<LocationRow>(
       tx,
       sql`select id, code, name_en, name_ar, kind
           from storage_locations
           where is_active and kind <> 'IN_TRANSIT'
           order by code`,
-    ),
-  );
+    );
+
+    const selectedLocationId = locationId || locationRows[0]?.id;
+    if (!selectedLocationId) return { locationRows, sheetRows: [] };
+
+    // One join instead of balances -> batches IN (...) -> products IN (...):
+    // the same rows (a left join keeps a balance whose batch is hidden by RLS
+    // or deleted, exactly like the missing map entry did) without building two
+    // id lists and paying two extra round trips for them.
+    const rows = await queryRows<{
+      batch_id: string;
+      qty_on_hand: BalanceRow['qty_on_hand'];
+      lot_number: string | null;
+      expiry_date: string | null;
+      product_id: string | null;
+      name_en: string | null;
+      name_ar: string | null;
+    }>(
+      tx,
+      sql`select sb.batch_id, sb.qty_on_hand,
+                 b.lot_number, b.expiry_date, b.product_id,
+                 p.name_en, p.name_ar
+          from stock_balances sb
+          left join batches b on b.id = sb.batch_id and b.deleted_at is null
+          left join products p on p.id = b.product_id
+          where sb.location_id = ${selectedLocationId} and sb.qty_on_hand > 0`,
+    );
+
+    const sheetRows = rows.map((row) => ({
+      batchId: row.batch_id,
+      productId: row.product_id ?? row.batch_id,
+      lotNumber: row.lot_number ?? '—',
+      productName: (locale === 'ar' ? row.name_ar : row.name_en) ?? '—',
+      expiryDate: row.expiry_date ?? '',
+      qtyOnHand: row.qty_on_hand,
+    }));
+
+    return { locationRows, sheetRows };
+  });
 
   if (locationRows.length === 0) {
     return (
@@ -57,62 +92,6 @@ export default async function StocktakePage({
 
   const selectedLocationId = locationId || locationRows[0].id;
   const selectedLocation = locationRows.find((l) => l.id === selectedLocationId) ?? locationRows[0];
-
-  const { balanceRows, batchRows, productRows } = await withUserSession(async (tx) => {
-    const balanceRows = await queryRows<BalanceRow>(
-      tx,
-      sql`select batch_id, qty_on_hand
-          from stock_balances
-          where location_id = ${selectedLocationId} and qty_on_hand > 0`,
-    );
-
-    const batchIds = balanceRows.map((b) => b.batch_id);
-    const batchRows =
-      batchIds.length === 0
-        ? []
-        : await queryRows<BatchRow>(
-            tx,
-            sql`select id, lot_number, expiry_date, status, product_id
-                from batches
-                where deleted_at is null
-                and id in (${sql.join(
-                  batchIds.map((id) => sql`${id}`),
-                  sql`, `,
-                )})`,
-          );
-
-    const productIds = batchRows.map((b) => b.product_id);
-    const productRows =
-      productIds.length === 0
-        ? []
-        : await queryRows<ProductRow>(
-            tx,
-            sql`select id, name_en, name_ar
-                from products
-                where id in (${sql.join(
-                  productIds.map((id) => sql`${id}`),
-                  sql`, `,
-                )})`,
-          );
-
-    return { balanceRows, batchRows, productRows };
-  });
-
-  const productName = new Map(
-    productRows.map((p) => [p.id, locale === 'ar' ? p.name_ar : p.name_en]),
-  );
-  const sheetRows = balanceRows.map((balance) => {
-    const batch = batchRows.find((b) => b.id === balance.batch_id);
-    const product = productName.get(batch?.product_id ?? '') ?? '—';
-    return {
-      batchId: batch?.id ?? balance.batch_id,
-      productId: batch?.product_id ?? balance.batch_id,
-      lotNumber: batch?.lot_number ?? '—',
-      productName: product,
-      expiryDate: batch?.expiry_date ?? '',
-      qtyOnHand: balance.qty_on_hand,
-    };
-  });
 
   const totalLines = sheetRows.length;
 
