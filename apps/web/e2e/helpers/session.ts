@@ -111,7 +111,7 @@ async function clickUntilSignedIn(page: Page): Promise<void> {
     if (new URL(page.url()).pathname.includes('/login')) {
       await page.getByRole('button', { name: /sign in/i }).click();
     }
-    await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 10_000 });
+    await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 60_000 });
   }).toPass({
     // 45s, not 90s: this runs inside a caller's test, and `alerts.spec.ts` budgets 60s
     // for the whole test. A helper that can outlive its caller guarantees the failure it

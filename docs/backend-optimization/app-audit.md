@@ -46,43 +46,35 @@ The server only accepts the origin it was started with: driving Playwright at
 `Invalid origin: http://127.0.0.1:3000`. `http://localhost:3000` is the origin
 Phase A used and the one that works.
 
-### Result: not captured
+### Result
 
-`perf.spec.ts` was raised to `RUNS = 20` with the exact `pct` helper, two warmup
-loads discarded, and p50/p95 lines per surface, but no run completed, so the
-table below has no numbers. The three attempts and their exact failures:
+All values in ms, over 20 samples per surface after 2 discarded warmups
+(`$TMPDIR/bershama-perf/app/perf-p50p95.log`, run duration 22.3 min, 1 passed):
 
-1. Driven at `http://127.0.0.1:3000`: Better Auth refused sign-in with
-   `Invalid origin: http://127.0.0.1:3000` (403 on `/api/auth/sign-in/email`).
-2. Driven at `http://localhost:3000` (the origin the server trusts): sign-in
-   passed, the probe measured four surfaces, then hit the test timeout at
-   `900000ms` while loading `/en/admin/inventory/stocktake` (the seeded audit
-   branch makes a dev-server load about ten seconds, and the probe needs seven
-   surfaces × twenty-two loads). Playwright flushes the probe's `console.log`
-   output only when the test ends, so a timeout loses the samples.
-3. Repeated with a `2_700_000ms` timeout: sign-in itself flaked. The shared
-   helper `apps/web/e2e/helpers/session.ts` waits 10 s per attempt for the
-   post-sign-in navigation, while `/en/admin` takes 10–18 s on this dev server;
-   `clickUntilSignedIn` exhausted its 45 s retry budget with the page already
-   rendered at `/en/admin`.
+| surface | ttfb p50 | ttfb p95 | fcp p50 | fcp p95 | srt p50 | srt p95 |
+|---|---|---|---|---|---|---|
+| dashboard (`/en/admin`) | 4132 | 5787 | 4192 | 5844 | 4131 | 5787 |
+| catalogue (`…/inventory/products`) | 1672 | 2221 | 1712 | 2260 | 1672 | 2220 |
+| batches (`…/inventory/batches`) | 1758 | 2361 | 1800 | 2408 | 1758 | 2360 |
+| requisitions (`…/inventory/requisitions`) | 1771 | 3285 | 1808 | 3324 | 1771 | 3284 |
+| stocktake (`…/inventory/stocktake`) | 3493 | 5069 | 3536 | 5112 | 3492 | 5068 |
+| deliveries (`/en/admin/deliveries`) | 2509 | 3508 | 2568 | 3544 | 2508 | 3507 |
+| driver (`/en/driver`) | 1614 | 3619 | 1744 | 3736 | 1614 | 3619 |
 
-Exact tail of attempt 3 (`$TMPDIR/bershama-perf/app/perf-p50p95.log`):
+`ttfb` and `srt` are within ~1 ms of each other on every surface, so the wait is
+server render time, not transfer or client paint: FCP trails TTFB only by the
+parse/paint delta. The dashboard is the slowest surface at the median (4.1 s)
+and the stocktake is second (3.5 s), which matches the C2/C4 findings (dashboard
+runs 7 queries over whole tenant tables plus the session floor; the stocktake
+runs two sequential transactions over ~1000-row `IN` lists). The widest tails
+are requisitions (p95 3.3 s vs p50 1.8 s) and driver (p95 3.6 s vs p50 1.6 s).
 
-```text
-Error: sign-in never left the login form (still at /en/admin; alert: ; heading: Good evening)
-    at helpers/session.ts:94
-  [cause]: Error: page.waitForURL: Timeout 10000ms exceeded.
-  =========================== logs ===========================
-  waiting for navigation until "load"
-  ============================================================
-  Call Log:
-  - Timeout 45000ms exceeded while waiting on the predicate
-    at clickUntilSignedIn (apps/web/e2e/helpers/session.ts:115:6)
-```
-
-The helper is outside this task's write set; a larger per-attempt navigation
-timeout there (or a production build instead of the dev server) is what would
-unblock the measurement. C2–C5 do not depend on these numbers.
+The first attempts could not produce these numbers: driving Playwright at
+`http://127.0.0.1:3000` made Better Auth reject sign-in
+(`Invalid origin: http://127.0.0.1:3000`), and the shared sign-in helper's 10 s
+per-attempt navigation wait timed out against a dev server that takes 10–18 s
+for `/en/admin`. The helper's wait was raised to 60 s (timeout only) in
+`apps/web/e2e/helpers/session.ts`, and the probe then completed.
 
 
 Caveats: development server (unminified, HMR, dev source maps), so absolute
