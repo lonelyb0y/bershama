@@ -30,7 +30,7 @@ export interface DeliveryActionResult {
 
 export const OK: DeliveryActionResult = { ok: true, errors: [] };
 
-export function fail(field: string, code: string, message?: string): DeliveryActionResult {
+function fail(field: string, code: string, message?: string): DeliveryActionResult {
   return { ok: false, errors: [{ field, code, message }] };
 }
 

@@ -27,7 +27,13 @@ vi.mock('@/lib/data', () => ({
     if (text.includes('where id =')) {
       return fixtures.products.filter((row) => row.id === params[0]);
     }
-    return fixtures.products;
+    // The catalogue list: the last two bound parameters are its limit and
+    // offset, and the window count is the whole set before either applies.
+    const limit = Number(params[params.length - 2]);
+    const offset = Number(params[params.length - 1]);
+    return fixtures.products
+      .slice(offset, offset + limit)
+      .map((row) => ({ ...row, total: fixtures.products.length }));
   },
 }));
 vi.mock('@/lib/api/rpc', () => ({
@@ -37,7 +43,8 @@ vi.mock('@/lib/api/rpc', () => ({
 vi.mock('@/lib/session', () => ({ getSession: async () => ({ role: 'TENANT_ADMIN' }) }));
 vi.mock('next-intl/server', () => ({
   getLocale: async () => 'en',
-  getTranslations: async () => (key: string) => key,
+  getTranslations: async () => (key: string, values?: Record<string, unknown>) =>
+    values ? `${key}(${JSON.stringify(values)})` : key,
   setRequestLocale: vi.fn(),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -106,6 +113,31 @@ it('remounts the form when navigating to a different product or to new', async (
   // them), so those controls are edit-only rather than silently discarded.
   expect(screen.queryByRole('checkbox', { name: 'form.isActive' })).toBeNull();
   expect(screen.queryByLabelText(/form.sellPrice/)).toBeNull();
+});
+
+it('pages through the catalogue and reports the whole total, not the page', async () => {
+  fixtures.products = Array.from({ length: 250 }, (_, i) => ({
+    ...product,
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    sku: `SKU-${i}`,
+    name_en: `Product ${String(i).padStart(3, '0')}`,
+  }));
+  const at = (searchParams: Record<string, string | undefined>) =>
+    ProductsPage({
+      params: Promise.resolve({ locale: 'en' }),
+      searchParams: Promise.resolve(searchParams),
+    });
+
+  const first = render(await at({}));
+  expect(first.container.querySelectorAll('tr[data-filter-row]')).toHaveLength(200);
+  expect(first.getByText(/showing\(\{"count":200,"total":250\}\)/)).toBeInTheDocument();
+  first.unmount();
+
+  const second = render(await at({ page: '2' }));
+  expect(second.container.querySelectorAll('tr[data-filter-row]')).toHaveLength(50);
+  expect(second.getByText(/showing\(\{"count":50,"total":250\}\)/)).toBeInTheDocument();
+  expect(second.getByText('Product 200')).toBeInTheDocument();
+  expect(second.queryByText('Product 000')).toBeNull();
 });
 
 it('keeps inactive reference labels and selection but prevents newly assigning inactive forms', async () => {

@@ -42,7 +42,7 @@ export default async function DriverPage({
           from trips
           where driver_id = ${session.userId}
             and status not in ('COMPLETED', 'CANCELLED')
-          order by run_date
+          order by run_date, id
           limit 1`,
     );
 
@@ -53,7 +53,7 @@ export default async function DriverPage({
                      arrived_at, delivered_at, latitude, longitude
               from delivery_stops
               where trip_id = ${trip.id}
-              order by sequence`,
+              order by sequence, id`,
         )
       : [];
 

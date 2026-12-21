@@ -39,19 +39,23 @@ export default async function AlertsPage({
   if (!ROLES_BY_SURFACE.admin.includes(session.role)) notFound();
 
   const rows = await withUserSession((tx) =>
-    queryRows<DbAlertRow>(
+    queryRows<DbAlertRow & { open_count: number; resolved_count: number }>(
       tx,
       sql`select id, type, severity, status, entity_type, entity_id, message, data,
-                 occurrences, first_seen_at, last_seen_at
+                 occurrences, first_seen_at, last_seen_at,
+                 -- The badges count the whole set, not the 200 rows shown:
+                 -- window aggregates run before LIMIT.
+                 count(*) filter (where status = 'OPEN') over () as open_count,
+                 count(*) filter (where status = 'RESOLVED') over () as resolved_count
           from alert_events
           where status in ('OPEN', 'ACK', 'RESOLVED')
-          order by first_seen_at desc
+          order by first_seen_at desc, id
           limit 200`,
     ),
   );
 
-  const openCount = rows.filter((r) => r.status === 'OPEN').length;
-  const resolvedCount = rows.filter((r) => r.status === 'RESOLVED').length;
+  const openCount = rows[0]?.open_count ?? 0;
+  const resolvedCount = rows[0]?.resolved_count ?? 0;
 
   const modeRows = showAll
     ? rows

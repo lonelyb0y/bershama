@@ -111,30 +111,27 @@ test.describe('signing in', () => {
     await signIn(page, ADMIN_EMAIL);
     await page.waitForURL('**/admin', { timeout: 20_000 });
 
-    // Wait for the cookie before reloading.
+    // Wait for the session cookie before reloading.
     //
     // The sign-in navigates on the client, and the browser client writes the session
     // cookie separately. A reload issued the instant the URL changes can beat the
     // write -- so the test was racing the thing it is measuring, and failing
     // intermittently for a reason that had nothing to do with the session.
     //
-    // Waiting for the cookie is also the more honest version of the test: it asserts
-    // that a cookie exists, which is the premise of "it is a cookie and not memory",
-    // and then asserts that the server reads it.
-    await page.waitForFunction(
-      () => document.cookie.includes('auth-token'),
-      undefined,
-      { timeout: 10_000 },
-    );
+    // `document.cookie` cannot see it: Better Auth's session cookie is httpOnly. The
+    // context's cookie jar can, and that is also the more honest version of the test:
+    // it asserts that a cookie exists, which is the premise of "it is a cookie and
+    // not memory", and then asserts that the server reads it.
+    await expect
+      .poll(
+        async () =>
+          (await page.context().cookies()).some((c) => c.name.includes('session_token')),
+        { timeout: 10_000 },
+      )
+      .toBe(true);
 
-    // "A cookie exists" is not the same as "the whole session is there". The
-    // Supabase SSR adapter splits a large session across `auth-token.0`,
-    // `auth-token.1`, ... and the first chunk appears before the last one is
-    // written. A reload in that window sends a truncated cookie and the server
-    // bounces to /login -- the failure this test reported intermittently.
-    //
-    // Ask the server directly instead: 200 on the protected page means it read
-    // a complete session. 307 means it is still redirecting to the form.
+    // Ask the server directly: 200 on the protected page means it read a complete
+    // session. 307 means it is still redirecting to the form.
     await expect
       .poll(
         async () => {

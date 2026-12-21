@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { sql } from 'drizzle-orm';
 
 import { queryRows, withUserSession } from '@/lib/data';
+import type { Tx } from '@/lib/db-session';
 import { getSession } from '@/lib/session';
 import { BatchTable } from '@/components/inventory/batch-table';
 import { StatTile } from '@/components/ui/stat-tile';
@@ -64,10 +65,15 @@ export default async function BatchesPage({
   const { status, expiry } = await searchParams;
   const windowDays = parseWindow(expiry);
 
-  const [rows, counts] = await Promise.all([
-    loadBatches(locale, status),
-    loadCounts(windowDays),
-  ]);
+  // One RLS transaction for the list and the figures: a second withSession
+  // block would cost six plumbing statements to read the same table again.
+  const { rows, counts } = await withUserSession(async (tx) => {
+    const [rows, counts] = await Promise.all([
+      loadBatches(tx, locale, status),
+      loadCounts(tx, windowDays),
+    ]);
+    return { rows, counts };
+  });
 
   const filters = [
     { value: '', label: t('filter.all') },
@@ -205,11 +211,12 @@ export default async function BatchesPage({
 /**
  * The four counts.
  *
- * Four separate questions, four separate counts, in parallel. Not one query with
- * four sub-selects: at this size either is instant, and parallel reads read more
- * clearly than a query whose shape is an optimisation nobody asked for.
+ * Four separate questions, answered by one aggregate read: `count(*) FILTER`
+ * computes each question in the same pass over the same rows. Four round trips
+ * to the same table said nothing four filters do not, and each trip paid the
+ * statement overhead for a number it could have derived.
  */
-async function loadCounts(windowDays: Window): Promise<{
+async function loadCounts(tx: Tx, windowDays: Window): Promise<{
   total: number;
   expiring: number;
   expired: number;
@@ -221,42 +228,35 @@ async function loadCounts(windowDays: Window): Promise<{
     today.getTime() + windowDays * 86_400_000,
   ).toISOString().slice(0, 10);
 
-  const [total, expiring, expired, quarantined] = await withUserSession((tx) =>
-    Promise.all([
-      queryRows<{ count: number }>(
-        tx,
-        sql`select count(*)::int as count from batches where deleted_at is null`,
-      ),
-      // Expiring: released or quarantined stock that crosses its date inside the
-      // window. A RECALLED or DEPLETED lot is not "expiring soon" -- it is
-      // already out of the picture, and counting it would put a number on the
-      // screen that nobody can act on.
-      queryRows<{ count: number }>(
-        tx,
-        sql`select count(*)::int as count from batches
-            where deleted_at is null
-              and status in ('RELEASED', 'QUARANTINED')
-              and expiry_date >= ${todayIso}
-              and expiry_date <= ${horizonIso}`,
-      ),
-      queryRows<{ count: number }>(
-        tx,
-        sql`select count(*)::int as count from batches
-            where deleted_at is null and expiry_date <= ${todayIso}`,
-      ),
-      queryRows<{ count: number }>(
-        tx,
-        sql`select count(*)::int as count from batches
-            where deleted_at is null and status = 'QUARANTINED'`,
-      ),
-    ]),
+  const rows = await queryRows<{
+    total: number;
+    expiring: number;
+    expired: number;
+    quarantined: number;
+  }>(
+    tx,
+    sql`select count(*)::int as total,
+               -- Expiring: released or quarantined stock that crosses its date
+               -- inside the window. A RECALLED or DEPLETED lot is not "expiring
+               -- soon" -- it is already out of the picture, and counting it
+               -- would put a number on the screen that nobody can act on.
+               count(*) filter (
+                 where status in ('RELEASED', 'QUARANTINED')
+                   and expiry_date >= ${todayIso}
+                   and expiry_date <= ${horizonIso}
+               )::int as expiring,
+               count(*) filter (where expiry_date <= ${todayIso})::int as expired,
+               count(*) filter (where status = 'QUARANTINED')::int as quarantined
+        from batches
+        where deleted_at is null`,
   );
 
+  const row = rows[0];
   return {
-    total: total[0]?.count ?? 0,
-    expiring: expiring[0]?.count ?? 0,
-    expired: expired[0]?.count ?? 0,
-    quarantined: quarantined[0]?.count ?? 0,
+    total: row?.total ?? 0,
+    expiring: row?.expiring ?? 0,
+    expired: row?.expired ?? 0,
+    quarantined: row?.quarantined ?? 0,
   };
 }
 
@@ -292,28 +292,26 @@ interface BatchRow {
  */
 const BATCH_STATUSES = ['RELEASED', 'QUARANTINED', 'EXPIRED', 'RECALLED', 'DEPLETED'] as const;
 
-async function loadBatches(locale: Locale, status?: string): Promise<BatchRowView[]> {
-  const rows = await withUserSession((tx) =>
-    queryRows<BatchRow>(
-      tx,
-      sql`select b.id, b.product_id, b.lot_number, b.mfg_date, b.expiry_date,
-                 b.unit_cost_minor, b.status, b.supplier_name, b.deleted_at,
-                 p.name_en as product_name_en, p.name_ar as product_name_ar,
-                 p.sku as product_sku
-          from batches b
-          left join products p on p.id = b.product_id
-          where b.deleted_at is null
-            ${
-              // An unrecognised status is NO FILTER, not a database error: a
-              // mistyped URL meant the list, and a 500 is a worse answer than
-              // the list they asked for.
-              status && (BATCH_STATUSES as readonly string[]).includes(status)
-                ? sql`and b.status = ${status}`
-                : sql``
-            }
-          order by b.expiry_date
-          limit 200`,
-    ),
+async function loadBatches(tx: Tx, locale: Locale, status?: string): Promise<BatchRowView[]> {
+  const rows = await queryRows<BatchRow>(
+    tx,
+    sql`select b.id, b.product_id, b.lot_number, b.mfg_date, b.expiry_date,
+               b.unit_cost_minor, b.status, b.supplier_name, b.deleted_at,
+               p.name_en as product_name_en, p.name_ar as product_name_ar,
+               p.sku as product_sku
+        from batches b
+        left join products p on p.id = b.product_id
+        where b.deleted_at is null
+          ${
+            // An unrecognised status is NO FILTER, not a database error: a
+            // mistyped URL meant the list, and a 500 is a worse answer than
+            // the list they asked for.
+            status && (BATCH_STATUSES as readonly string[]).includes(status)
+              ? sql`and b.status = ${status}`
+              : sql``
+          }
+        order by b.expiry_date, b.id
+        limit 200`,
   );
 
   const now = Date.now();

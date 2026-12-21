@@ -8,6 +8,9 @@
 //   node --env-file=../../.env.local node_modules/vitest/vitest.mjs run src/app/pages.integration.test.ts
 import { describe, expect, it, vi } from 'vitest';
 
+import { StatTile } from '@/components/ui/stat-tile';
+import { CountSheet } from '@/components/stocktake/count-sheet';
+
 const state = vi.hoisted(() => ({
   session: null as Record<string, unknown> | null,
   claims: null as Record<string, unknown> | null,
@@ -43,6 +46,20 @@ vi.mock('@/i18n/routing', () => ({
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
+
+/** Every React element in a server-rendered tree, without executing anything. */
+type ElementLike = { type: unknown; props: Record<string, unknown> };
+
+function collectElements(node: unknown, out: ElementLike[] = []): ElementLike[] {
+  if (Array.isArray(node)) {
+    for (const child of node) collectElements(child, out);
+  } else if (node && typeof node === 'object' && 'props' in node) {
+    const element = node as ElementLike;
+    out.push(element);
+    collectElements(element.props.children, out);
+  }
+  return out;
+}
 
 type PageFn = (props: {
   params: Promise<{ locale: string }>;
@@ -153,6 +170,110 @@ run('every ported page runs its SQL against the real database', () => {
 
     for (const [name, load] of cases) {
       await expect(load(), name).resolves.toBeDefined();
+    }
+
+    // The batches figures are one aggregate read now (C6); they must still be
+    // the four canonical counts, computed under the same RLS session the page
+    // runs in. The page's default expiry window is 90 days.
+    as('TENANT_ADMIN', admin);
+    const batchesTree = await call(() => import('@/app/[locale]/admin/inventory/batches/page'));
+    const shownCounts = collectElements(batchesTree)
+      .filter((el) => el.type === StatTile)
+      .map((el) => Number(String(el.props.value).replace(/[^0-9.-]/g, '')));
+    const expectedCounts = await withSession(
+      { sub: admin.id, role: 'authenticated', aal: 'aal2' },
+      async (tx) => {
+        const today = new Date();
+        const todayIso = today.toISOString().slice(0, 10);
+        const horizonIso = new Date(today.getTime() + 90 * 86_400_000).toISOString().slice(0, 10);
+        const result = await tx.execute<{
+          total: number;
+          expiring: number;
+          expired: number;
+          quarantined: number;
+        }>(sql`select count(*)::int as total,
+                  count(*) filter (
+                    where status in ('RELEASED', 'QUARANTINED')
+                      and expiry_date >= ${todayIso}
+                      and expiry_date <= ${horizonIso}
+                  )::int as expiring,
+                  count(*) filter (where expiry_date <= ${todayIso})::int as expired,
+                  count(*) filter (where status = 'QUARANTINED')::int as quarantined
+           from public.batches where deleted_at is null`);
+        return result.rows[0];
+      },
+    );
+    expect(shownCounts).toEqual([
+      expectedCounts.total,
+      expectedCounts.expiring,
+      expectedCounts.expired,
+      expectedCounts.quarantined,
+    ]);
+
+    // The stocktake sheet is one join now (C10); it must still show exactly the
+    // rows the old three-query composition produced (balances -> batches IN ->
+    // products IN), under the same RLS session.
+    as('TENANT_ADMIN', admin);
+    const tenantLocation = await db.execute<{ id: string }>(
+      sql`select id from public.storage_locations
+          where tenant_id = ${admin.tenant_id} and is_active and kind <> 'IN_TRANSIT'
+          limit 1`,
+    );
+    const stocktakeLocationId = tenantLocation.rows[0]?.id;
+    if (stocktakeLocationId) {
+      const stocktakeTree = await call(
+        () => import('@/app/[locale]/admin/inventory/stocktake/page'),
+        { location: stocktakeLocationId },
+      );
+      const sheet = collectElements(stocktakeTree).find((el) => el.type === CountSheet);
+      const expectedSheetRows = await withSession(
+        { sub: admin.id, role: 'authenticated', aal: 'aal2' },
+        async (tx) => {
+          const balances = await tx.execute<{ batch_id: string; qty_on_hand: unknown }>(
+            sql`select batch_id, qty_on_hand from public.stock_balances
+                where location_id = ${stocktakeLocationId} and qty_on_hand > 0`,
+          );
+          const batchIds = balances.rows.map((b) => b.batch_id);
+          const batchRows = batchIds.length
+            ? (
+                await tx.execute<{
+                  id: string;
+                  lot_number: string;
+                  expiry_date: string;
+                  product_id: string;
+                }>(sql`select id, lot_number, expiry_date, product_id from public.batches
+                       where deleted_at is null
+                         and id in (${sql.join(batchIds.map((id) => sql`${id}`), sql`, `)})`)
+              ).rows
+            : [];
+          const productIds = batchRows.map((b) => b.product_id);
+          const productRows = productIds.length
+            ? (
+                await tx.execute<{ id: string; name_en: string }>(
+                  sql`select id, name_en from public.products
+                      where id in (${sql.join(productIds.map((id) => sql`${id}`), sql`, `)})`,
+                )
+              ).rows
+            : [];
+          const nameById = new Map(productRows.map((p) => [p.id, p.name_en]));
+          return balances.rows.map((balance) => {
+            const batch = batchRows.find((b) => b.id === balance.batch_id);
+            return {
+              batchId: batch?.id ?? balance.batch_id,
+              productId: batch?.product_id ?? balance.batch_id,
+              lotNumber: batch?.lot_number ?? '—',
+              productName: nameById.get(batch?.product_id ?? '') ?? '—',
+              expiryDate: batch?.expiry_date ?? '',
+              qtyOnHand: balance.qty_on_hand,
+            };
+          });
+        },
+      );
+      const shownSheetRows = (sheet?.props.rows ?? []) as typeof expectedSheetRows;
+      // Same rows, same values; neither the old composition nor the join has an
+      // ORDER BY, so compare as a multiset rather than pinning an arbitrary order.
+      const byBatch = (a: { batchId: string }, b: { batchId: string }) => a.batchId.localeCompare(b.batchId);
+      expect([...shownSheetRows].sort(byBatch)).toEqual([...expectedSheetRows].sort(byBatch));
     }
   }, 120_000);
 });

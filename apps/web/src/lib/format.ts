@@ -150,21 +150,6 @@ export const EXPIRY_BAND_FILTERS = [
 
 export type ExpiryBandFilter = (typeof EXPIRY_BAND_FILTERS)[number];
 
-export function formatDate(
-  value: string,
-  options: { locale?: 'en' | 'ar'; timeZone?: string; withTime?: boolean } = {},
-): string {
-  const { locale = 'en', timeZone = 'Africa/Cairo', withTime = false } = options;
-
-  const date = new Date(value.length === 10 ? `${value}T00:00:00Z` : value);
-
-  return new Intl.DateTimeFormat(`${LOCALE_TAGS[locale]}-u-nu-latn-ca-gregory`, {
-    dateStyle: 'medium',
-    ...(withTime ? { timeStyle: 'short' } : {}),
-    timeZone,
-  }).format(date);
-}
-
 /**
  * A signed, human-readable age for the audit log.
  * Timestamps are stored and rendered in the tenant's timezone, but the elapsed

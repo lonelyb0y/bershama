@@ -77,7 +77,7 @@ export function r2ConfigFromEnv(env: NodeJS.ProcessEnv = process.env): R2Config 
   };
 }
 
-export function createR2Client(config: R2Config): S3Client {
+function createR2Client(config: R2Config): S3Client {
   return new S3Client({
     region: 'auto',
     endpoint: config.endpoint,

@@ -80,7 +80,7 @@ export function fieldInputProps(registration: {
 
 /* ── shell ──────────────────────────────────────────────────────────────── */
 
-export function Field({
+function Field({
   id,
   label,
   hint,

@@ -53,25 +53,30 @@ async function surface(page: Page) {
 }
 
 /**
- * The body's background, once it has one.
+ * The body's background, once it has one *and* it is the expected theme.
  *
  * Retries rather than reading once, because a computed style is available before the
  * stylesheet that sets it has loaded. Reading it immediately after a reload returns
  * whatever the browser defaults to -- white -- which is indistinguishable from a
  * theme that did not apply.
+ *
+ * It also waits for the expected brightness, not merely for any background: dark is
+ * the base palette, so a stored light choice is only visible after hydration applies
+ * the class. Polling for "not transparent" returned the dark base a frame too early
+ * and made this test fail intermittently.
  */
-async function pollBackground(page: Page): Promise<string> {
-  let last = '';
+async function pollBackground(page: Page, expected: 'dark' | 'light'): Promise<void> {
   await expect
     .poll(
       async () => {
-        last = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-        return last;
+        const colour = await page.evaluate(
+          () => getComputedStyle(document.body).backgroundColor,
+        );
+        return colour === 'rgba(0, 0, 0, 0)' ? null : isDark(colour);
       },
       { timeout: 10_000 },
     )
-    .not.toBe('rgba(0, 0, 0, 0)');
-  return last;
+    .toBe(expected === 'dark');
 }
 
 test.describe('dark mode', () => {
@@ -122,12 +127,9 @@ test.describe('dark mode', () => {
     });
     await page.reload();
 
-    // Polled rather than read once. getComputedStyle does not wait for the
-    // stylesheet, so on a cold reload the body has no background yet and the first
-    // version of this test failed intermittently with a white value -- which reads as
-    // a theme bug and is not one.
-    let bg = await pollBackground(page);
-    expect(isDark(bg), `dark choice on a light OS: ${bg}`).toBe(true);
+    // Polled rather than read once, and for the expected brightness: see
+    // pollBackground.
+    await pollBackground(page, 'dark');
 
     // Dark OS, light choice. The other direction, which is the one that gets
     // missed: an explicit light must beat a dark system preference.
@@ -137,8 +139,7 @@ test.describe('dark mode', () => {
     });
     await page.reload();
 
-    bg = await pollBackground(page);
-    expect(isDark(bg), `light choice on a dark OS: ${bg}`).toBe(false);
+    await pollBackground(page, 'light');
   });
 
   test('no stored preference needs no JavaScript at all', async ({ page }) => {

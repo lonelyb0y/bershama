@@ -30,7 +30,7 @@ import { type SVGProps } from 'react';
  * is a red cross, and putting one on a pharmaceutical product is a trade-mark
  * problem in most markets.
  */
-export function LogoMark(props: SVGProps<SVGSVGElement>) {
+function LogoMark(props: SVGProps<SVGSVGElement>) {
   return (
     <svg
       viewBox="0 0 32 32"

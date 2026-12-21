@@ -32,23 +32,6 @@ const SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
 
 const SCRIPT_SRC = `https://www.google.com/recaptcha/api.js?render=${SITE_KEY ?? ''}`;
 
-/** Public, so this is safe in a client module. The secret is not, and is not here. */
-export function recaptchaSiteKey(): string | undefined {
-  return SITE_KEY;
-}
-
-/**
- * Whether the *browser* half is configured.
- *
- * Note what this deliberately does not say: it says nothing about whether
- * verification is happening. Only the server can know that, because only the server
- * has the secret -- a client that asked would be told "yes" by a build with no keys
- * at all, and "yes" is exactly the answer that hides a misconfiguration.
- */
-export function recaptchaClientConfigured(): boolean {
-  return Boolean(SITE_KEY);
-}
-
 let loading: Promise<void> | null = null;
 
 /**
@@ -58,7 +41,7 @@ let loading: Promise<void> | null = null;
  * once would otherwise each append a <script> and the second would re-execute the
  * library.
  */
-export function loadRecaptcha(): Promise<void> {
+function loadRecaptcha(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
   if (!SITE_KEY) return Promise.resolve();
 

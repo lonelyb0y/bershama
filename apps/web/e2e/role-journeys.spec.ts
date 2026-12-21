@@ -1,8 +1,9 @@
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
-import { createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
 import { signIn } from './helpers/session';
+import { authenticatorCode } from './helpers/totp';
 import { homeRouteForRole } from '../src/lib/roles';
 import type { AppRole } from '../src/lib/types';
 
@@ -19,16 +20,6 @@ const roles: AppRole[] = [
   'TENANT_ADMIN', 'WAREHOUSE_MANAGER', 'DISPATCHER', 'DRIVER',
   'PHARMACY_MANAGER', 'DISTRIBUTOR', 'ANALYST',
 ];
-
-function authenticatorCode(secret: string, now: number) {
-  const bits = [...secret.replace(/=+$/, '').toUpperCase()]
-    .map((letter) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(letter).toString(2).padStart(5, '0')).join('');
-  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((part) => parseInt(part, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(now / 30_000)));
-  const digest = createHmac('sha1', key).update(counter).digest();
-  return String((digest.readUInt32BE(digest[digest.length - 1] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
 
 // A trace records credentials and may later record MFA setup material.
 test.use({ trace: 'off', screenshot: 'off' });
