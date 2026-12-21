@@ -36,6 +36,9 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './e2e',
 
+  // Enrolls the fixture administrator in TOTP once per run; see global-setup.ts.
+  globalSetup: './e2e/global-setup.ts',
+
   // Manual-only, and deliberately outside the default run.
   //
   // A `zz-` prefix does not exclude anything -- Playwright globs every file under testDir,

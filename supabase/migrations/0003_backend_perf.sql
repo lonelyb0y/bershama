@@ -8,6 +8,15 @@
 -- docs/backend-optimization/db-changes.md.
 --
 -- Indexes only: no table, policy, function or column change.
+--
+-- Plain create index, not concurrently: migration runners (Supabase CLI among
+-- them) apply this file inside a transaction, where CREATE INDEX CONCURRENTLY
+-- is not allowed. The table is small (16 MB in production), so the build is
+-- sub-second. If it grows, apply the concurrent form by hand before deploying
+-- and this statement becomes a no-op:
+--   create index concurrently if not exists requisitions_tenant_requested_idx
+--     on public.requisitions (tenant_id, requested_at desc);
+set lock_timeout = '5s';
 
 -- requisitions list and dashboard both sort the tenant's rows by
 -- requested_at desc; before this the plan was Seq Scan + top-N Sort over the

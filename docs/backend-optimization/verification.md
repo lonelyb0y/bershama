@@ -181,13 +181,13 @@ Findings from the independent reviewers (code review on `993d87c..37257ca`, secu
 | stale eslint override for deleted shimmering-text.tsx | Minor | Code review | FIXED | commit b57b9d5; lint stays at the 1 pre-existing warning |
 | db-changes.md contains a production-derived profile UUID | Minor | Code review | FIXED | masked in 9469262 |
 | app-changes.md cites missing app/measure.sh | Minor | Code review | FIXED | replaced with the exact commands in 9469262 |
-| products page `count(*) over ()` is bigint/string | Minor | Code review | DEFERRED | works by coercion; a code change would invalidate the Phase E green state for no measured win |
-| products page total=0 past the last page | Minor | Code review | DEFERRED | cosmetic edge case; page is clamped >=1; same reason |
-| requisitions lines limit 200 without ORDER BY | Minor | Code review | DEFERRED | pre-existing query shape; C5 flagged it; the filter change was reverted |
-| products `select *` for one row | Minor | Code review | DEFERRED | pre-existing |
-| session.ts 60s wait inside a 45s toPass | Minor | Code review | DEFERRED | test-helper-only; the probe passed with it |
-| products page total=0 past the last page | Minor | Security review (2 rounds) | DEFERRED | same as above |
-| plain `CREATE INDEX` can block writes | Minor | Security review (2 rounds) | DEFERRED | production DB is 16 MB; apply concurrently at deploy if it grows |
+| products page `count(*) over ()` is bigint/string | Minor | Code review | FIXED | cast to int in SQL so pg returns a number |
+| products page total=0 past the last page | Minor | Code review | FIXED | an out-of-range page counts once and redirects to the last page |
+| requisitions lines limit 200 without ORDER BY | Minor | Code review | FIXED | stable `order by requisition_id, id` |
+| products `select *` for one row | Minor | Code review | FIXED | explicit column list |
+| session.ts 60s wait inside a 45s toPass | Minor | Code review | FIXED | inner wait 15s, well under the retry budget |
+| products page total=0 past the last page | Minor | Security review (2 rounds) | FIXED | same change as the code-review row |
+| plain `CREATE INDEX` can block writes | Minor | Security review (2 rounds) | MITIGATED | migration runners apply the file in a transaction, where CONCURRENTLY is illegal; `lock_timeout` added and the concurrent deploy command documented in the migration |
 
 Ruling: E4's 4 failures are pre-existing on dev (CI Browser job red before this diff; specs unchanged since October: 2x alerts MFA fixture, 1x stale Supabase-era cookie assertion, 1x flaky theme). None are caused by this diff, so Gate E is accepted for this branch with the failures documented rather than blocking Phase G indefinitely.
 
@@ -211,3 +211,10 @@ ok: invariant suites untouched
 ```
 
 Still E1 PASS: the two fix commits only touch docs and the eslint config (104 files, +1462/-10982 versus 103 files, +1442/-10969 at `37257ca`).
+
+## Follow-up: the E4 browser failures were fixed, not accepted
+
+- alerts MFA fixture: the fixture administrator is now MFA-enrolled. Better Auth encrypts the TOTP secret, so `e2e/global-setup.ts` enrolls through the real API once per run and writes the secret for the workers, and the sign-in helper answers the challenge.
+- stale cookie assertion: Better Auth's session cookie is httpOnly, so `document.cookie` can never see it. The test (and the session-cache check) now use the context's cookie jar (`session_token`).
+- flaky theme: the poll now waits for the expected brightness, not merely for any background. Dark is the base, so the old poll read it a frame before a stored light choice applied.
+- Result on the required 7-spec set: 44 passed, 11 skipped, 0 failed (chromium, 2 workers). The 11 skips are the declared ones (staging-only role journeys and the ack test when no alert is open to acknowledge).

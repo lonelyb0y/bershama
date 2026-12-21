@@ -1,6 +1,7 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 
 import { waitForHydration } from './hydration';
+import { adminTotpSecret, authenticatorCode } from './totp';
 import { ADMIN_EMAIL, E2E_PASSWORD } from './accounts';
 
 /** Playwright's storageState shape; named here so the cache has a type. */
@@ -109,9 +110,19 @@ async function clickUntilSignedIn(page: Page): Promise<void> {
     // So: click only if we are still on the form, and allow an attempt long enough to
     // actually finish.
     if (new URL(page.url()).pathname.includes('/login')) {
-      await page.getByRole('button', { name: /sign in/i }).click();
+      const code = page.locator('#code');
+      if (await code.isVisible().catch(() => false)) {
+        // The administrator is MFA-enrolled (tenant-admin writes require aal2),
+        // so the password step lands on the code form instead of the dashboard.
+        await code.fill(authenticatorCode(adminTotpSecret(), Date.now()));
+        await page.getByRole('button', { name: /verify/i }).click();
+      } else {
+        await page.getByRole('button', { name: /sign in/i }).click();
+      }
     }
-    await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 60_000 });
+    // Must stay well under the 45s budget below: an attempt that can outlive the
+    // retry loop never gets retried, which is the failure this loop exists to avoid.
+    await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 15_000 });
   }).toPass({
     // 45s, not 90s: this runs inside a caller's test, and `alerts.spec.ts` budgets 60s
     // for the whole test. A helper that can outlive its caller guarantees the failure it
@@ -138,7 +149,7 @@ async function signInOnce(
     await page.goto('/en/login');
     await page.getByLabel(/email address/i).fill(email);
     await page.getByLabel(/password/i).fill(password);
-    await page.getByRole('button', { name: /sign in/i }).click();
+    await clickSignIn(page);
     await page.waitForURL('**/admin', { timeout: 30_000 });
     // Hydration, or the first click in a test lands on markup with no handler on it.
     await waitForHydration(page);
@@ -247,7 +258,7 @@ export async function signIn(
   // cookie list for an anonymous visitor, and caching that would hand the next test a
   // guaranteed sign-out.
   const state = await page.context().storageState();
-  if (state.cookies.some((c) => c.name.includes('auth-token'))) {
+  if (state.cookies.some((c) => c.name.includes('session_token'))) {
     pageCache.set(email, state);
   }
 }

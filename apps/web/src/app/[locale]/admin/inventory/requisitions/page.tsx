@@ -53,6 +53,7 @@ export default async function RequisitionsPage({
         tx,
         sql`select id, requisition_id, product_id, qty_requested, qty_allocated
             from requisition_lines
+            order by requisition_id, id
             limit 200`,
       ),
       queryRows<ProductRow>(

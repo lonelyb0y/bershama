@@ -68,6 +68,7 @@ async function seed() {
     );
   }
 
+
   const { rows } = await client.query(
     'select api.ci_seed_fixture($1, $2, $3) as fixture',
     [ids.admin, ids.pharmacy, ids.driver],
