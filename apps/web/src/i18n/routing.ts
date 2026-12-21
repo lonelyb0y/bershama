@@ -18,22 +18,9 @@ export type Locale = (typeof locales)[number];
 
 export const defaultLocale: Locale = 'en';
 
-export const localeDirection: Record<Locale, 'ltr' | 'rtl'> = {
+const localeDirection: Record<Locale, 'ltr' | 'rtl'> = {
   en: 'ltr',
   ar: 'rtl',
-};
-
-export const localeLabel: Record<Locale, string> = {
-  en: 'English',
-  ar: 'العربية',
-};
-
-// Money is integer minor units (piastres for EGP) end to end. There is no
-// floating-point money anywhere in this system, so formatting is a display
-// concern only and never a place to round.
-export const localeTag: Record<Locale, string> = {
-  en: 'en-EG',
-  ar: 'ar-EG',
 };
 
 export function isLocale(value: string): value is Locale {
@@ -52,5 +39,4 @@ export const routing = defineRouting({
   localePrefix: 'always',
 });
 
-export const { Link, redirect, usePathname, useRouter, getPathname } =
-  createNavigation(routing);
+export const { Link, usePathname, useRouter } = createNavigation(routing);
