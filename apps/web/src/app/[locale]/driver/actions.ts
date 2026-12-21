@@ -23,7 +23,7 @@ import { sql } from 'drizzle-orm';
 
 import { getApiClient } from '@/lib/api/rpc';
 import { queryRows, withUserSession } from '@/lib/data';
-import { getProofPhotoPutUrl, isProofPhotoKeyFor } from '@/lib/r2';
+import { isProofPhotoKeyFor } from '@/lib/r2';
 import { getSession } from '@/lib/session';
 import { OK, translateDbError, type DeliveryActionResult } from '@/lib/delivery/errors';
 
@@ -154,19 +154,6 @@ export async function completeStopAction(
   return OK;
 }
 
-/**
- * Upload URL for this stop's proof photo, minted only for the driver assigned
- * to its trip (getProofPhotoPutUrl in lib/r2.ts). The browser PUTs the file
- * straight to R2 with the returned URL, then submits the returned key as the
- * form's photo_url -- which completeStopAction validates before storing. No
- * file input calls this yet; see docs/auth-rewrite/phase-5-storage.md.
- */
-export async function requestProofPhotoUploadAction(
-  stopId: string,
-  contentType: string,
-): Promise<{ url: string; key: string } | null> {
-  return getProofPhotoPutUrl(stopId, contentType);
-}
 
 export async function failStopAction(
   _prev: DeliveryActionResult,

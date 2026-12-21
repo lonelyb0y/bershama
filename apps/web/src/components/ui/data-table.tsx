@@ -2,7 +2,6 @@
 
 import type { ReactNode } from 'react';
 
-import { Ltr } from './badge';
 
 /**
  * The table every list screen uses.
@@ -244,49 +243,6 @@ export function DataTable<T>({
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-// ── the parts of a table that always look the same ───────────────────────────────
-
-/**
- * The body of a table that has to be re-stated on every screen.
- *
- * Only the columns that a person actually scans for are worth a column. A catalogue
- * screen that shows the ATC code, the GTIN and the EDAN registration number is showing
- * three facts that almost nobody looks up, and hiding them behind a detail panel is
- * cheaper than showing them.
- */
-export function BatchAndProductHints({
-  productName,
-  productNameAr,
-  lot,
-  extra,
-}: {
-  productName: string;
-  productNameAr?: string | null;
-  lot?: string | null;
-  extra?: ReactNode;
-}) {
-  return (
-    <div className="min-w-0">
-      <div className="truncate font-medium">{productName}</div>
-      {productNameAr ? (
-        // The Arabic name sits under the Latin one, in the muted colour, and is
-        // marked dir="ltr" on the container: an Arabic name inside an LTR page
-        // inherits the paragraph direction and gets its punctuation moved to the
-        // wrong end.
-        <div className="truncate text-xs text-[color:var(--text-muted)]" dir="ltr">
-          {productNameAr}
-        </div>
-      ) : null}
-      {lot ? (
-        <div className="truncate text-xs text-[color:var(--text-muted)] tabular-nums">
-          <Ltr>{lot}</Ltr>
-        </div>
-      ) : null}
-      {extra}
     </div>
   );
 }

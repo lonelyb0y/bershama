@@ -89,7 +89,7 @@ function Shape({ shape, className = '' }: { shape: BadgeShape; className?: strin
 }
 
 /** A shape for a tone, unless the caller says otherwise. */
-export function toneShape(tone: BadgeTone): BadgeShape {
+function toneShape(tone: BadgeTone): BadgeShape {
   switch (tone) {
     case 'bad':
       return 'triangle';

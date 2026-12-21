@@ -13,7 +13,7 @@
 // Generated types (`supabase gen types typescript`) are the eventual source of
 // truth for the row shapes. Until then these are declared and enforced here.
 
-import type { AppRole, AuditLogEntry, StopStatus } from './types';
+import type { AppRole, StopStatus } from './types';
 
 // ── row shapes (as returned by Postgres) ────────────────────────────────────
 
@@ -72,21 +72,6 @@ export interface StopRow {
   longitude: number | null;
 }
 
-// ── mappers ─────────────────────────────────────────────────────────────────
-
-export function toAuditLogEntry(row: AuditLogRow): AuditLogEntry {
-  return {
-    id: row.id,
-    actorUserId: row.actor_user_id,
-    actorLabel: row.actor_label,
-    actorRole: row.actor_role,
-    action: row.action,
-    entityType: row.entity_type,
-    entityId: row.entity_id,
-    occurredAt: row.occurred_at,
-  };
-}
-
 // ── query result narrowing ──────────────────────────────────────────────────
 //
 // supabase-js types an unknown function's result as `{}`, so every RPC needs a
@@ -99,7 +84,3 @@ export function asWhoAmI(data: unknown): WhoAmIRow | null {
   return data as WhoAmIRow;
 }
 
-export function asRows<T>(data: unknown): T[] {
-  if (!Array.isArray(data)) return [];
-  return data as T[];
-}

@@ -354,9 +354,3 @@ export const WRITE_OFF_REASONS: readonly ReasonCode[] = [
   'OTHER',
 ];
 
-export function reasonLabel(
-  code: ReasonCode,
-  locale: Locale,
-): string {
-  return REASON_CODES[code][locale];
-}

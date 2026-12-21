@@ -72,7 +72,7 @@ export function errorsByField(
 }
 
 /** The codes a stocktake or adjustment can fail with, for the dropdown. */
-export const REASON_CODE_VALUES = Object.keys(REASON_CODES) as ReasonCode[];
+const REASON_CODE_VALUES = Object.keys(REASON_CODES) as ReasonCode[];
 
 /* ── shared field schemas ────────────────────────────────────────────────── */
 
@@ -112,7 +112,7 @@ export const countedQty = z
  * pallet is behind a forklift. Forcing an answer turns a skipped line into a
  * wrong one, and a wrong count is far more expensive than a missing one.
  */
-export const optionalCountedQty = z
+const optionalCountedQty = z
   .string()
   // A refine rather than a union of literal('') and a regex. The union version
   // reported zod's own "Invalid input" when both branches failed, so a negative
@@ -130,7 +130,7 @@ const requiredText = (code: string) =>
     .max(2000, code);
 
 /** A reason code from the closed set the database stores. */
-export const reasonCode = z
+const reasonCode = z
   .string()
   .refine((v) => (REASON_CODE_VALUES as string[]).includes(v), 'reason_code_required');
 
