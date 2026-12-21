@@ -5,7 +5,7 @@ Measured on the disposable audit branch `perf-audit-20261221` =
 after the A9 seeded pass: 5 tenants, 5 000 products, 5 000 batches,
 50 000 stock-ledger movements, 2 000 requisitions, 10 000 requisition lines.
 Queries and literals are the A6 ones (`explain-top.sql`, `explain-pages.sql`):
-`authenticated` role, JWT `sub=842b3427-8f57-4806-8150-b4bffc0eca23`, the
+`authenticated` role, JWT `sub=<redacted>`, the
 `22222222-…-000000000001` tenant, inside `begin; … rollback;`.
 
 Method: median of 3 `explain (analyze, buffers)` runs per state; the index was
