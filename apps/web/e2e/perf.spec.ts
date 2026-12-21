@@ -33,10 +33,16 @@ interface Timing {
   domContentLoaded: number;
   load: number;
   fcp: number;
+  serverResponseTime: number;
 }
 
+const pct = (xs: number[], p: number) =>
+  [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil((p / 100) * xs.length) - 1)];
+
 test('measure every surface', async ({ page }) => {
-  test.setTimeout(180_000);
+  // Seven surfaces, twenty-two loads each (two warmups plus twenty samples), at
+  // roughly ten seconds per dev-server load on the seeded audit branch.
+  test.setTimeout(2_700_000);
 
   await page.goto('/en/login');
   await page.getByLabel(/email address/i).fill('admin@demo.local');
@@ -44,18 +50,21 @@ test('measure every surface', async ({ page }) => {
   await clickSignIn(page);
   await page.waitForURL((url) => !url.pathname.includes('/login'));
 
-  const rows: Array<{ name: string } & Timing & { bytes: number; nodes: number; requests: number }> = [];
+  const rows: Array<
+    { name: string; samples: Timing[] } & Timing & { bytes: number; nodes: number; requests: number }
+  > = [];
 
-  // ── why three samples ──────────────────────────────────────────────────────
+  // ── why twenty samples ────────────────────────────────────────────────────
   // One measurement of FCP off a CDN varies by several hundred milliseconds run to
   // run, which is wider than most of the differences worth acting on. The first
   // version of this probe reported a dashboard paint of 4292ms on one run and 1508ms
   // on the next, and I read the first as a real problem and the second as a fix.
   //
-  // So: three samples, and the *best* one reported. Best rather than median because
-  // the best run is the one closest to what the code costs, with the rest being edge
-  // and network noise. Request counts and node counts are exact regardless.
-  const RUNS = 3;
+  // So: twenty samples, two warmup loads discarded, and p50/p95 reported. The median
+  // says what a person usually waits; p95 says what the slow tail costs. Request
+  // counts and node counts are exact regardless.
+  const RUNS = 20;
+  const WARMUP = 2;
 
   for (const surface of SURFACES) {
     const samples: Timing[] = [];
@@ -68,6 +77,13 @@ test('measure every surface', async ({ page }) => {
       if (length) bytes += Number(length);
     };
     page.on('response', onResponse);
+
+    // Two warmup loads, discarded: the first load of a surface pays for the dev
+    // server compiling and for Next's dev cache being cold, which is not what a
+    // repeat visitor experiences.
+    for (let warmup = 0; warmup < WARMUP; warmup += 1) {
+      await page.goto(surface.path, { waitUntil: 'load' });
+    }
 
     for (let run = 0; run < RUNS; run += 1) {
       requests = 0;
@@ -85,6 +101,9 @@ test('measure every surface', async ({ page }) => {
           domContentLoaded: Math.round(nav.domContentLoadedEventEnd),
           load: Math.round(nav.loadEventEnd),
           fcp: fcp ? Math.round(fcp.startTime) : -1,
+          // Server render time: how much of the TTFB the app itself spent
+          // rendering, before network transfer.
+          serverResponseTime: Math.round(nav.responseStart - nav.requestStart),
         };
       })) as Timing;
 
@@ -100,10 +119,24 @@ test('measure every surface', async ({ page }) => {
       domContentLoaded: best((t) => t.domContentLoaded),
       load: best((t) => t.load),
       fcp: best((t) => t.fcp),
+      serverResponseTime: best((t) => t.serverResponseTime),
       bytes,
       nodes,
       requests,
+      samples,
     });
+
+    // Printed per surface, not after the loop: a later surface timing out must
+    // not throw away the surfaces already measured.
+    const ttfb = samples.map((s) => s.ttfb);
+    const fcp = samples.map((s) => s.fcp);
+    const srt = samples.map((s) => s.serverResponseTime);
+    console.log(
+      `${surface.name} ttfb p50=${pct(ttfb, 50)} p95=${pct(ttfb, 95)} fcp p50=${pct(fcp, 50)} p95=${pct(fcp, 95)}`,
+    );
+    console.log(
+      `  ${surface.name} srt p50=${pct(srt, 50)} p95=${pct(srt, 95)}`,
+    );
   }
 
   const pad = (s: string, n: number) => s.padEnd(n);
