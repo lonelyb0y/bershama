@@ -40,7 +40,7 @@ export default async function PharmacyDashboard({
         sql`select id, code, status, justification, requested_at, decided_at, facility_id
             from requisitions
             where tenant_id = ${session.tenantId}
-            order by requested_at desc
+            order by requested_at desc, id
             limit 50`,
       ),
       queryRows<FacilityRow>(

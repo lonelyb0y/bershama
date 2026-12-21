@@ -61,13 +61,13 @@ export default async function DistributorDashboard({
         queryRows<TripRow>(
           tx,
           sql`select id, run_date, status, vehicle_id, driver_id, notes
-              from trips order by run_date desc limit 30`,
+              from trips order by run_date desc, id limit 30`,
         ),
         queryRows<StopRow>(tx, sql`select trip_id, status from delivery_stops`),
         queryRows<{ action: string; entity_type: string; entity_id: string; created_at: string }>(
           tx,
           sql`select action, entity_type, entity_id, occurred_at as created_at
-              from audit_logs order by occurred_at desc limit 3`,
+              from audit_logs order by occurred_at desc, id limit 3`,
         ),
       ]),
     );

@@ -50,7 +50,7 @@ export default async function DeliveriesPage({
           tx,
           sql`select id, run_date, status, vehicle_id, driver_id, notes
               from trips
-              order by run_date desc
+              order by run_date desc, id
               limit 30`,
         ),
         queryRows<VehicleRow>(tx, sql`select id, code, plate_number from vehicles where is_active`),

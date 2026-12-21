@@ -46,7 +46,7 @@ export default async function RequisitionsPage({
         sql`select id, code, facility_id, status, justification, requested_at, decided_at,
                    requested_by
             from requisitions
-            order by requested_at desc
+            order by requested_at desc, id
             limit 50`,
       ),
       queryRows<RequisitionLineRow>(

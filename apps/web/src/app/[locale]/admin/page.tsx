@@ -78,7 +78,7 @@ export default async function AdminDashboard({
       queryRows<RequisitionRow>(
         tx,
         sql`select id, code, status, requested_at, facility_id
-            from requisitions order by requested_at desc limit 10`,
+            from requisitions order by requested_at desc, id limit 10`,
       ),
       queryRows<{
         action: string;
@@ -92,7 +92,7 @@ export default async function AdminDashboard({
         // types were stale); aliased to the field names the panel renders.
         sql`select action, entity_type, entity_id, occurred_at as created_at,
                    coalesce(actor_user_id::text, '') as user_id
-            from audit_logs order by occurred_at desc limit 8`,
+            from audit_logs order by occurred_at desc, id limit 8`,
       ),
       queryRows<FacilityRow>(
         tx,

@@ -19,12 +19,14 @@ type ProductRow = Database['public']['Tables']['products']['Row'];
 const canWrite = (role: string) =>
   role === 'TENANT_ADMIN' || role === 'WAREHOUSE_MANAGER';
 
+const PRODUCTS_PER_PAGE = 200;
+
 export default async function ProductsPage({
   params,
   searchParams,
 }: {
   params: Promise<{ locale: Locale }>;
-  searchParams: Promise<{ q?: string; edit?: string }>;
+  searchParams: Promise<{ q?: string; edit?: string; page?: string }>;
 }) {
   const { locale } = await params;
   setRequestLocale(locale);
@@ -35,19 +37,24 @@ export default async function ProductsPage({
 
   if (!ROLES_BY_SURFACE.admin.includes(session.role)) notFound();
 
-  const { q, edit } = await searchParams;
+  const { q, edit, page: pageParam } = await searchParams;
   const query = (q ?? '').trim();
   const editingId = edit === 'new' ? 'new' : edit ?? null;
+  const page = Math.max(1, Number.parseInt(pageParam ?? '1', 10) || 1);
+  const offset = (page - 1) * PRODUCTS_PER_PAGE;
 
   const { products, facilities, dosageForms, editingProduct } = await withUserSession(
     async (tx) => {
       const pattern = `%${query.replace(/[%_]/g, (c) => `\\${c}`)}%`;
       const [products, facilities, dosageForms, editingProduct] = await Promise.all([
-        queryRows<ProductRow>(
+        queryRows<ProductRow & { total: number }>(
           tx,
           sql`select id, sku, name_en, name_ar, generic_name_en, generic_name_ar, form,
                      dosage_form_id, strength, strength_unit, uom, is_cold_chain,
-                     requires_prescription, is_active
+                     requires_prescription, is_active,
+                     -- The footer's total is the whole filtered set, not the
+                     -- 200 rows this page happens to show.
+                     count(*) over () as total
               from products
               ${
                 query !== ''
@@ -57,8 +64,8 @@ export default async function ProductsPage({
                           or generic_name_en ilike ${pattern}`
                   : sql``
               }
-              order by name_en
-              limit 200`,
+              order by name_en, id
+              limit ${PRODUCTS_PER_PAGE} offset ${offset}`,
         ),
         queryRows<{ id: string; code: string; name_en: string; name_ar: string }>(
           tx,
@@ -105,6 +112,17 @@ export default async function ProductsPage({
   const editingRow = editingProduct?.at(0) ?? null;
   const editing = editingRow ? toProduct(editingRow) : null;
 
+  // `count(*) over ()` is the whole filtered set, before the page's limit.
+  const total = products.at(0)?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PRODUCTS_PER_PAGE));
+  const pageHref = (target: number) => {
+    const sp = new URLSearchParams();
+    if (query) sp.set('q', query);
+    if (target > 1) sp.set('page', String(target));
+    const qs = sp.toString();
+    return `/admin/inventory/products${qs ? `?${qs}` : ''}`;
+  };
+
   const displayName = (p: Pick<ProductRow, 'name_ar' | 'name_en'>) => (locale === 'ar' ? p.name_ar : p.name_en);
   const displayForm = (p: Pick<ProductRow, 'dosage_form_id' | 'form'>) =>
     dosageForms.find((d) => d.id === p.dosage_form_id)?.[locale === 'ar' ? 'name_ar' : 'name_en'] ??
@@ -125,7 +143,7 @@ export default async function ProductsPage({
               </span>
             </div>
             <p className="text-[13px] text-[var(--text-muted)] mt-0.5 tracking-normal">
-              {t('subtitle', { count: products.length })}
+              {t('subtitle', { count: total })}
             </p>
           </div>
 
@@ -260,8 +278,27 @@ export default async function ProductsPage({
           {/* ── FOOTER / PAGINATION BAND ── */}
           <div className="mt-auto border-t border-[var(--border)]/20 bg-[var(--surface)] px-4 py-2 flex flex-col sm:flex-row items-center justify-between gap-2">
             <div className="text-[11px] font-mono text-[var(--text-muted)]">
-              {t('showing', { count: products.length, total: products.length })} {t('activeProducts')}
+              {t('showing', { count: products.length, total })} {t('activeProducts')}
             </div>
+            {pageCount > 1 ? (
+              <nav aria-label={t('page', { current: page, total: pageCount })} className="flex items-center gap-1 font-mono text-[11px]">
+                {page > 1 ? (
+                  <Link href={pageHref(page - 1)} className="px-2 py-1 rounded border border-[var(--border)]/30 hover:bg-[var(--surface-2)] text-[var(--text)]">
+                    ‹
+                  </Link>
+                ) : (
+                  <span aria-hidden="true" className="px-2 py-1 rounded border border-[var(--border)]/30 opacity-40">‹</span>
+                )}
+                <span className="px-2 text-[var(--text-muted)]">{t('page', { current: page, total: pageCount })}</span>
+                {page < pageCount ? (
+                  <Link href={pageHref(page + 1)} className="px-2 py-1 rounded border border-[var(--border)]/30 hover:bg-[var(--surface-2)] text-[var(--text)]">
+                    ›
+                  </Link>
+                ) : (
+                  <span aria-hidden="true" className="px-2 py-1 rounded border border-[var(--border)]/30 opacity-40">›</span>
+                )}
+              </nav>
+            ) : null}
           </div>
         </div>
 
