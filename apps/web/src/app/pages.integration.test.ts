@@ -8,6 +8,8 @@
 //   node --env-file=../../.env.local node_modules/vitest/vitest.mjs run src/app/pages.integration.test.ts
 import { describe, expect, it, vi } from 'vitest';
 
+import { StatTile } from '@/components/ui/stat-tile';
+
 const state = vi.hoisted(() => ({
   session: null as Record<string, unknown> | null,
   claims: null as Record<string, unknown> | null,
@@ -43,6 +45,20 @@ vi.mock('@/i18n/routing', () => ({
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
 
 const run = process.env.DATABASE_URL ? describe : describe.skip;
+
+/** Every React element in a server-rendered tree, without executing anything. */
+type ElementLike = { type: unknown; props: Record<string, unknown> };
+
+function collectElements(node: unknown, out: ElementLike[] = []): ElementLike[] {
+  if (Array.isArray(node)) {
+    for (const child of node) collectElements(child, out);
+  } else if (node && typeof node === 'object' && 'props' in node) {
+    const element = node as ElementLike;
+    out.push(element);
+    collectElements(element.props.children, out);
+  }
+  return out;
+}
 
 type PageFn = (props: {
   params: Promise<{ locale: string }>;
@@ -154,5 +170,43 @@ run('every ported page runs its SQL against the real database', () => {
     for (const [name, load] of cases) {
       await expect(load(), name).resolves.toBeDefined();
     }
+
+    // The batches figures are one aggregate read now (C6); they must still be
+    // the four canonical counts, computed under the same RLS session the page
+    // runs in. The page's default expiry window is 90 days.
+    as('TENANT_ADMIN', admin);
+    const batchesTree = await call(() => import('@/app/[locale]/admin/inventory/batches/page'));
+    const shownCounts = collectElements(batchesTree)
+      .filter((el) => el.type === StatTile)
+      .map((el) => Number(String(el.props.value).replace(/[^0-9.-]/g, '')));
+    const expectedCounts = await withSession(
+      { sub: admin.id, role: 'authenticated', aal: 'aal2' },
+      async (tx) => {
+        const today = new Date();
+        const todayIso = today.toISOString().slice(0, 10);
+        const horizonIso = new Date(today.getTime() + 90 * 86_400_000).toISOString().slice(0, 10);
+        const result = await tx.execute<{
+          total: number;
+          expiring: number;
+          expired: number;
+          quarantined: number;
+        }>(sql`select count(*)::int as total,
+                  count(*) filter (
+                    where status in ('RELEASED', 'QUARANTINED')
+                      and expiry_date >= ${todayIso}
+                      and expiry_date <= ${horizonIso}
+                  )::int as expiring,
+                  count(*) filter (where expiry_date <= ${todayIso})::int as expired,
+                  count(*) filter (where status = 'QUARANTINED')::int as quarantined
+           from public.batches where deleted_at is null`);
+        return result.rows[0];
+      },
+    );
+    expect(shownCounts).toEqual([
+      expectedCounts.total,
+      expectedCounts.expiring,
+      expectedCounts.expired,
+      expectedCounts.quarantined,
+    ]);
   }, 120_000);
 });
