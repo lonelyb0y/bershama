@@ -46,19 +46,6 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-explicit-any": "off",
     },
   },
-  {
-    /*
-     * The generated charts directory is vendored, so the same applies to the
-     * one file the CLI places outside it.
-     */
-    files: ["src/components/shimmering-text.tsx"],
-    rules: {
-      "react-hooks/refs": "off",
-      "react-hooks/set-state-in-effect": "off",
-      "react-hooks/exhaustive-deps": "off",
-      "@typescript-eslint/no-explicit-any": "off",
-    },
-  },
 ]);
 
 export default eslintConfig;
